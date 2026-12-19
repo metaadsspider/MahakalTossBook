@@ -119,7 +119,7 @@ function pubUser(u) {
 
 /* ---------------- rate limit (per IP / per minute) ---------------- */
 async function rateLimit(request, env) {
-  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const ip = request.headers.get('X-Client-IP') || 'unknown';
   const limit = +(env.RATE_LIMIT_PER_MIN || 60);
   const windowStart = Math.floor(now() / 60000) * 60000;
   const row = await env.DB.prepare(`INSERT INTO rate_limits(key,window_start,count) VALUES (?,?,1)
@@ -181,6 +181,12 @@ function matchView(m, poolRow, s) {
 
 /* ---------------- router ---------------- */
 async function handle(request, env) {
+  const key = env.GATEWAY_SECRET;
+  const supplied = request.headers.get('X-Gateway-Key') || '';
+  if (!/^[a-f0-9]{64}$/i.test(key || '') || !/^[a-f0-9]{64}$/i.test(supplied) ||
+      !crypto.subtle.timingSafeEqual(enc.encode(key),enc.encode(supplied))) {
+    return new Response(null,{status:404,headers:{'Cache-Control':'no-store'}});
+  }
   if (request.method === 'OPTIONS') return json({}, 204, request, env);
 
   const url = new URL(request.url);
@@ -223,6 +229,10 @@ async function handle(request, env) {
   /* ============ PUBLIC ============ */
   if (path === '/settings' && method === 'GET') {
     const s = await getSettings(env);
+    if (!me || me.banned) return ok({
+      site_name:s.site_name, site_logo_url:s.site_logo_url,
+      telegram_id_url:s.telegram_id_url, telegram_recovery_url:s.telegram_recovery_url || ''
+    },request,env);
     return ok({
       site_name: s.site_name, site_logo_url: s.site_logo_url,
       telegram_recovery_url: s.telegram_recovery_url || '', telegram_id_url: s.telegram_id_url, telegram_deposit_url: s.telegram_deposit_url,
@@ -249,7 +259,7 @@ async function handle(request, env) {
 
     const good = await verifyPassword(password, u.password_hash);
     await env.DB.prepare('INSERT INTO login_attempts (username, ip, success, created_at) VALUES (?,?,?,?)')
-      .bind(username, request.headers.get('CF-Connecting-IP') || 'unknown', good ? 1 : 0, now()).run();
+      .bind(username, request.headers.get('X-Client-IP') || 'unknown', good ? 1 : 0, now()).run();
 
     if (!good) {
       const max = +env.MAX_LOGIN_FAILS || 5;

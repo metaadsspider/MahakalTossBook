@@ -8,10 +8,6 @@ export const REF_KEY = 'tossking_ref';
 
 export const MODE = (import.meta.env.VITE_API_MODE || (import.meta.env.PROD ? 'live' : 'mock')).trim().toLowerCase();
 
-export const API_BASE = (import.meta.env.VITE_API_BASE || '')
-  .trim()
-  .replace(/\/+$/, '');
-
 const TOKEN_KEY = MODE === 'mock' ? 'tossking_demo_token' : 'tossking_token';
 
 export const token = {
@@ -52,30 +48,22 @@ export async function api(method, path, body, opts = {}) {
     return res.body.data;
   }
 
-  if (MODE !== 'live' || !API_BASE || API_BASE.includes('YOUR-SUBDOMAIN')) {
-    throw new ApiError('Check VITE_API_MODE and VITE_API_BASE, then rebuild the web app.',0);
-  }
-  const headers = {};
-
-  if (body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
+  if (MODE !== 'live') throw new ApiError('Check VITE_API_MODE',0);
+  const headers = {'Content-Type':'application/json'};
 
   const t = token.get();
 
-  if (t && !opts.noAuth && path !== '/auth/login' && path !== '/settings') {
+  if (t && !opts.noAuth && path !== '/auth/login') {
     headers.Authorization = 'Bearer ' + t;
   }
 
   let res;
   try {
-    res = await fetch(API_BASE + '/api' + path, {
-      method,
+    res = await fetch('/api/gateway', {
+      method: 'POST', redirect: 'error',
       headers,
       signal: AbortSignal.timeout?.(20000),
-      body: body !== undefined
-        ? JSON.stringify(body)
-        : undefined
+      body: JSON.stringify({method,path,body})
     });
   } catch {
     throw new ApiError(method==='GET'?'Cannot reach the API. Check your connection.':'No response. Check the current status before retrying.',0);

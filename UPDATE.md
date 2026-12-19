@@ -1,62 +1,68 @@
-# Update the existing Mahakal site
+# Mahakal • server-only Worker access
 
-This package contains the frontend, Cloudflare Worker and local regression tests. Your existing D1 binding is preserved. No schema migration is required. Do not run setup, replace the database or change your existing Worker secrets. Existing admins receive expanded access as soon as the Worker deploys. Review the Admins list before deployment.
+For an existing installation with Vercel rooted at web and Cloudflare D1 bound as DB. Back up local changes before extracting into the project folder containing web and worker. This patch includes the Worker changes for removed accounts. Keep the existing JWT_SECRET and database binding unchanged. Do not run setup or reset the database.
 
-## Admin access
+## 1. Check the database
 
-Owners and admins can use Overview, Users & Coins, Matches, Deposits, Withdrawals, Referrals, Admins and Audit Log. This includes changing player balances, issuing temporary passwords and managing other admin accounts. Staff cannot manage their own or the owner's account through these tools. Only owners can access Settings. The public settings endpoint still supplies the branding, links and limits that the player app displays.
-
-After deployment, sign in as an admin in a separate browser profile and confirm the eight tabs appear. The owner should still have all nine. If an older admin interface is cached, refresh the page.
-
-## Set up password recovery after deploying
-
-1. In Owner Panel → Settings, save your real private Telegram support username under **Password recovery Telegram**. You can enter @username or a direct https://t.me/username link. A blank value uses the configured Get-ID contact when it is a direct chat. Use a human support account. A channel or bot may not accept a draft. No contact is hardcoded for recovery.
-2. Set Site name and Site logo URL there if desired. The app uses Mahakal Toss Book for a blank or legacy TOSS KING name and the bundled Mahakal SVG when the URL is blank or fails to load.
-3. On Login, choose **Forgot password?**, enter the user ID and choose **Open Telegram**. Review and send the draft. If the Telegram app opens without the draft, use **Copy request**. Opening this chat does not change a password.
-4. The owner or admin should verify account ownership via a previously established contact. A user ID alone is insufficient. Never ask for passwords, PINs or one-time codes. Go to **Users & Coins**, search for the exact ID and select **Reset password**. Confirm verification, then select **Generate temporary password**. Copy the details before closing and share privately with the verified user. If you lose the password, issue another.
-5. The new password replaces the previous login immediately, clears failed attempts and invalidates prior sessions. The user must change it at sign-in. The withdrawal password, balances, ban status and existing terms acceptance remain unchanged. There is no automatic time limit on a temporary password. Owners and admins can issue one for other non-owner accounts.
-
-## Install on Windows
-
-1. Run `git status` in your existing project. If it says it is not a Git repository, clone your existing GitHub repository into a new folder using `git clone YOUR_REPOSITORY_HTTPS_URL mahakal-git` first. Replace the placeholder with the URL from GitHub's Code menu. Work inside the clone where the web and worker folders are located. Back up your current project. Extract the ZIP to a separate directory. Copy the contents of the extracted `toss-platform` folder into the folder containing web and worker in your Git checkout, replacing matching files. Keep your existing hidden .git directory and local configuration. Review any local changes made since the original ZIP.
-2. In Vercel, confirm the project root is `web` if your repository starts at toss-platform. Set production VITE_API_MODE to `live` and VITE_API_BASE to `https://toss-api.yashublitzz.workers.dev`. These public defaults are also in web/.env.production. The Worker needs its existing DB binding, JWT_SECRET and ALLOWED_ORIGIN set to `https://mahakal-toss-book.vercel.app`. Keep secrets outside Git and VITE variables.
-3. In CMD, start in your existing project folder. Build first, then release both parts together. Use your normal authenticated Cloudflare and GitHub accounts.
+From the project root in Windows CMD run
 
 ```cmd
-git rev-parse --show-toplevel
-cd web
-npm ci && npm run build
-cd ..\worker
-npx wrangler deploy
+cd worker
+npx wrangler d1 execute toss-db --remote --command="PRAGMA table_info(users)"
+```
+
+If the query succeeds and archive_version is missing, run the following once. Skip it if archive_version already exists.
+
+```cmd
+npx wrangler d1 execute toss-db --remote --file=archive.sql
+```
+
+## 2. Configure both servers
+
+Generate one new secret locally. Keep it in a password manager. Do not put the value in chat, Git, .env.production or any VITE_ variable.
+
+```cmd
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+npx wrangler secret put GATEWAY_SECRET
+```
+
+Paste the generated 64 characters when Wrangler prompts. Confirm the Worker name is toss-api. Hold off deploying the new Worker code until step 4.
+
+Open Vercel → Project → Settings → Environment Variables. Configure Production, with the root directory set to web.
+
+| Name | Value |
+| --- | --- |
+| WORKER_ORIGIN | Your existing HTTPS Worker origin copied from the old VITE_API_BASE, without /api or a trailing slash |
+| GATEWAY_SECRET | The same 64 characters saved in Cloudflare. Mark as sensitive |
+| VITE_API_MODE | live |
+
+Remove VITE_API_BASE after copying its value. Keep production secrets out of preview builds. Use separate test credentials and a test backend for previews.
+
+## 3. Publish the frontend and Vercel function
+
+From the worker folder run
+
+```cmd
 cd ..
-git status
-git add .gitignore README.md UPDATE.md web/src web/public web/index.html web/package.json web/package-lock.json web/vite.config.js web/.env.production worker/src/index.js worker/schema.sql tests
+git add web/api/gateway.js web/src/lib/api.js web/vercel.json web/.env.example web/.env.production worker/src/index.js worker/archive.sql worker/schema.sql UPDATE.md
 git diff --cached --stat
-git commit -m "Allow staff management and restrict settings to owner"
-git push origin main
+git commit -m "Route browser requests through a server-only Worker gateway"
+git push
 ```
 
-Stop on errors. Review staged files before committing. The push assumes your production branch is main and Vercel is connected to it. Otherwise use the branch configured for your site or deploy the updated web directory through Vercel. Wait for the new deployment, then hard refresh with Ctrl+Shift+R. If reverting, restore the previous frontend and Worker together.
+Check the staged file list before committing. The Vercel production branch must receive the push. Wait for Production to finish and verify the login page loads and sign-in works through POST /api/gateway before continuing. The old Worker remains directly accessible until step 4.
 
-## Check the deployment
-
-Open the login page, sign in, finish any remaining onboarding steps, then reload. In browser Network, expect successful OPTIONS requests, HTTP 200 for login, and HTTP 200 for /api/me after reload. Check the owner dashboard and existing balances. Review the Telegram links and limits in Settings before accepting requests. Never share a token, password or logged-in network capture. This update does not reconcile historical ledger errors or verify third-party payments.
-
-## Repeat the isolated tests
-
-Use Node 22.13 or newer and run these from toss-platform. Tests use a temporary local Miniflare D1 instance with synthetic accounts. They do not use your Cloudflare account. The second command starts the local browser test site. Stop it after testing, and start a fresh instance for each browser run.
+## 4. Lock the Worker and verify
 
 ```cmd
-npm --prefix tests ci && node tests/check.mjs
-node tests/serve.mjs
+cd worker
+npx wrangler deploy
 ```
 
-In a second CMD at the same project root, with web dependencies already installed, run the following.
+Open a fresh browser window. Check login, wallet, and the panel on your site. In the Network tab check that calls go to your site's /api/gateway. Old browser tabs will need a hard refresh. Request the old Worker URL with /api/settings appended. Expect an empty 404. If the site reports service unavailable, check both secret values, WORKER_ORIGIN, the Vercel root and the database column. Redeploy after changing Vercel variables.
 
-```cmd
-python -m pip install playwright
-python -m playwright install chromium
-python tests/browser.py
-```
+The Worker hostname still exists. Previous Git history or old builds may disclose it. The server key protects the Worker even when the address is known. Browser requests and their payloads remain visible to the person making them. Login, branding and support links are public. Setup is blocked through the gateway. Keep the repository private if source visibility matters.
 
-For local demo mode without a Worker, set VITE_API_MODE=mock in web/.env.local and run npm run dev inside web. Remove this override before building for production. Mock data and credentials are separate from live accounts.
+## Local verification
+
+Use Node 24, install the existing tests dependencies with npm --prefix tests ci and run node tests/private.mjs. This uses temporary data and an in-process gateway. For local demo use VITE_API_MODE=mock with the web development server. Older direct-Worker testing and setup instructions predate this gateway.
