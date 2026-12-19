@@ -649,3 +649,26 @@ body:has(.modal-back) {overflow:hidden}
   .home-page .match-card {row-gap:2px}
   .app-shell:has(.home-page) .bn-crown {top:-19px;width:46px;height:46px}
 }
+
+/* Polished gold controls. Keep secondary, disabled and status actions distinct. */
+.login-wrap > .site-name + .login-card { margin-top: 20px; }
+
+:is(.tab.active, .panel-body .ptab.active, .bell-btn.on, .btn:not(.btn-dark,.btn-outline,.btn-red,.btn-green)):not(:disabled):not([aria-disabled="true"]) {
+  color: #201301;
+  background:
+    radial-gradient(ellipse 46% 80% at 49% 110%, #fff8be 0%, #ffe37c 32%, transparent 83%),
+    linear-gradient(112deg, transparent 21%, #fff2a23b 38%, transparent 57%),
+    linear-gradient(180deg, #fff29b 0%, #ffdb55 12%, #edb129 53%, #d8920d 83%, #ffc641 100%);
+  border-color: #ffd455;
+  box-shadow:
+    inset 0 1px 2px #fffaca, inset 0 0 0 1px #ffdc61,
+    inset 0 -2px 4px #ffdc6570, 0 2px 6px #ffb61138,
+    0 3px 15px #ffab122e;
+  text-shadow: 0 1px 0 #fff6bc66;
+  transition: transform .15s ease, filter .15s ease;
+}
+@media (hover:hover) {
+  :is(.tab.active, .panel-body .ptab.active, .bell-btn.on, .btn:not(.btn-dark,.btn-outline,.btn-red,.btn-green)):enabled:hover {
+    filter: brightness(1.06) drop-shadow(0 1px 4px #ffc13245);
+  }
+}

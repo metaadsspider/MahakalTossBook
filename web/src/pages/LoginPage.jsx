@@ -39,7 +39,6 @@ export default function LoginPage() {
     <div className="login-wrap">
       <Logo src={settings?.site_logo_url} />
       <div className="site-name">{bookName(settings)}</div>
-      <div className="login-sub">Official Toss Betting Platform — 18+ only, play responsibly</div>
 
       <div className="login-card card gold">
         {ref && (
