@@ -1,0 +1,24 @@
+name = "toss-api"
+main = "src/index.js"
+compatibility_date = "2024-12-01"
+
+# ---- Cloudflare D1 binding ----
+# Create with:
+#   npx wrangler d1 create toss-db
+# then paste the database_id below
+[[d1_databases]]
+binding = "DB"
+database_name = "toss-db"
+database_id = "0d3eccf8-d3a0-4519-85bf-c6ed9ba8a043"
+
+# ---- Secrets (set with `npx wrangler secret put …`) ----
+# JWT_SECRET   -> long random string for signing sessions
+# ALLOWED_ORIGIN -> your Vercel domain, e.g. https://yourdomain.com
+# OWNER_USERNAME -> login id for the first owner account (default: owner)
+# OWNER_PASSWORD -> temporary password for the owner account (must be changed on first login)
+
+[vars]
+# ADMIN PANEL + USER PANEL both call this worker. CORS is enforced from ALLOWED_ORIGIN secret.
+MAX_LOGIN_FAILS = "5"
+LOCK_MINUTES = "15"
+RATE_LIMIT_PER_MIN = "60"
