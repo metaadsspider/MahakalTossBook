@@ -578,3 +578,74 @@ body:has(.modal-back) {overflow:hidden}
  .team-name {font-size:11px}
  .home-page .match-card {padding-inline:10px}
 }
+
+/* Compact match list for phones. Keep the desktop grid and betting modal unchanged. */
+@media (max-width: 720px) {
+  .app-shell:has(.home-page) .book-head {padding-block:5px}
+  .app-shell:has(.home-page) .site-logo {max-height:40px;max-width:40px}
+  .app-shell>.tabbar {padding-block:8px 4px}
+  .app-shell>.tabbar .tab {height:38px}
+  .home-page {padding-top:7px}
+  .match-heading {margin-bottom:8px}
+  .match-heading h1 {font-size:17px}
+  .match-grid {gap:10px}
+  .home-page .match-card {
+    display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;
+    gap:6px 9px;padding:8px 11px 10px;border-radius:17px;
+  }
+  .match-card > * {grid-column:1/-1;min-width:0}
+  .match-card .flood {display:none}
+  .match-card .mc-head {gap:4px;min-height:26px}
+  .match-card .mc-timer {font-size:12px;gap:5px;letter-spacing:0}
+  .match-card .mc-right {gap:6px}
+  .match-card :is(.badge-pop,.badge-live) {font-size:9px;padding:4px 8px;letter-spacing:.25px}
+  .match-card .bell-btn:disabled {display:none}
+  .match-card .mc-sport {grid-column:1;margin:0}
+  .match-card .sport-pill {font-size:9px;letter-spacing:.35px;padding:2px 7px}
+  .match-card .mc-title {grid-column:2;margin:0;font-size:14px;line-height:1.3;text-align:left;letter-spacing:.2px}
+  .match-card .mc-vs {grid-template-columns:minmax(0,1fr) 32px minmax(0,1fr);margin-inline:2px}
+  .match-card .vs-badge {font-size:19px;text-align:center}
+  .match-card .team-b {flex-direction:row;min-height:clamp(46px,7.5dvh,60px);gap:6px;padding:6px 7px;border-radius:10px}
+  .match-card .team-logo {width:28px;height:28px;font-size:10px}
+  .match-card .team-name {font-size:11px;letter-spacing:.1px;min-width:0;text-wrap:balance}
+  .match-card .mc-info {display:flex;justify-content:space-around;flex-wrap:wrap;margin:0;gap:4px}
+  .match-card .tile {padding:3px 0;border:0;background:none;gap:5px}
+  .match-card .tile svg {width:14px;height:14px}
+  .match-card .tile>div {display:flex;align-items:baseline;gap:5px}
+  .match-card .tile .lbl {font-size:10px;text-transform:none;letter-spacing:0}
+  .match-card .tile .val {font-size:12px}
+  .match-card .mc-cta,.match-card .result-strip {margin:0}
+  .match-card .mc-cta .btn {min-height:42px;font-size:13px;box-shadow:none}
+  .match-card .result-strip {padding:7px 6px;font-size:11px;line-height:1.35;letter-spacing:0;overflow-wrap:anywhere;text-wrap:balance}
+  .match-card>.btn:disabled {display:none}
+}
+@media (max-width:360px) {
+  .match-card .team-logo {width:24px;height:24px}
+  .match-card .team-b {padding-inline:5px;gap:4px}
+  .match-card .team-name {font-size:10.5px}
+  .match-card .tile svg {display:none}
+}
+@media (max-width:720px) and (max-height:700px) {
+  .app-shell:has(.home-page) .book-head {padding-block:3px}
+  .app-shell:has(.home-page) .site-logo {max-height:34px;max-width:34px}
+  .app-shell>.tabbar {padding-block:5px 2px}
+  .app-shell>.tabbar .tab {height:33px}
+  .home-page {padding-top:4px}
+  .match-heading {margin-bottom:4px}
+  .match-heading h1 {font-size:15px}
+  .match-grid {gap:7px}
+  .home-page .match-card {row-gap:3px;padding-block:5px 7px}
+  .match-card .team-b {min-height:40px}
+  .match-card .mc-cta .btn {min-height:36px}
+  .match-card .tile {padding:1px 0}
+  .match-card .result-strip {padding:4px}
+}
+@media (max-width:720px) {
+  .match-card div.team-logo {white-space:nowrap;font-size:8px;border:0;letter-spacing:-.2px}
+  .match-card .mc-cta .btn {padding-block:0}
+}
+@media (max-width:720px) and (max-height:610px) {
+  .home-page .match-heading {display:none}
+  .home-page .match-card {row-gap:2px}
+  .app-shell:has(.home-page) .bn-crown {top:-19px;width:46px;height:46px}
+}
