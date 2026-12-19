@@ -327,22 +327,24 @@ export async function mockApi(method, path, body, token) {
     }
 
     if (s1 === 'users' && method === 'GET') {
-      let list = d.users.filter((u) => u.role === 'user' || (query.all === '1' && u.role !== 'owner'));
+      let list = d.users.filter((u) => u.role !== 'owner' && (!query.role || u.role === query.role));
       if (query.q) list = list.filter((u) => u.username.includes(query.q.toLowerCase()));
       return ok(list.sort((a, b) => b.balance - a.balance).map((u) => ({ ...pubUser(u), balance: u.balance, referredBy: u.referredBy })));
     }
     if (s1 === 'users' && s2 && s3 === 'ban' && method === 'POST') {
-      const u = fullUser(d, s2); if (!u || u.role === 'owner') return err(400, 'Cannot ban this account');
+      const u = fullUser(d, s2); if (!u || u.role === 'owner' || me.id===u.id) return err(400, 'Cannot ban this account');
       u.banned = true; db.save(d); db.audit(me.id, 'user.ban', u.username, B.reason || 'rule violation');
       return ok({ banned: true });
     }
     if (s1 === 'users' && s2 && s3 === 'unban' && method === 'POST') {
       const u = fullUser(d, s2); if (!u) return err(404, 'Not found');
+      if (u.role==='owner' || me.id===u.id) return err(400,'Cannot manage this account');
       u.banned = false; db.save(d); db.audit(me.id, 'user.unban', u.username, '');
       return ok({ banned: false });
     }
     if (s1 === 'users' && s2 && method === 'PATCH') { // attach referral code
       const u = fullUser(d, s2); if (!u) return err(404, 'Not found');
+      if (u.role!=='user') return err(400,'Player not found');
       u.referredBy = B.referredBy || null; db.save(d);
       return ok(pubUser(u));
     }
@@ -360,9 +362,9 @@ export async function mockApi(method, path, body, token) {
     }
 
     if (s1 === 'settings') {
+      if (me.role !== 'owner') return err(403,'Only the owner can access settings');
       if (method === 'GET') return ok(d.settings);
       if (method === 'PUT') {
-        if (me.role !== 'owner') return err(403, 'Only the owner can edit settings');
         const allowed = ['site_name', 'site_logo_url', 'telegram_recovery_url', 'telegram_id_url', 'telegram_deposit_url', 'telegram_withdraw_url', 'referral_note', 'min_bet', 'max_bet', 'min_deposit', 'min_withdraw'];
         allowed.forEach((k) => { if (B[k] !== undefined) d.settings[k] = B[k]; });
         db.save(d); db.audit(me.id, 'settings.update', '', allowed.filter((k) => B[k] !== undefined).join(','));
@@ -381,9 +383,9 @@ export async function mockApi(method, path, body, token) {
     }
   }
 
-  // ---------- owner only ----------
+  // ---------- management operations on legacy /owner routes ----------
   if (m === 'owner') {
-    const O = requireRole(d, token, ['owner']);
+    const O = requireRole(d, token, ['overview','users','audit'].includes(s1) ? ['owner','admin'] : ['owner']);
     if (O.error) return O.error;
 
     if (s1 === 'overview' && method === 'GET') {
@@ -401,7 +403,7 @@ export async function mockApi(method, path, body, token) {
       });
     }
 
-    if (s1 === 'users' && method === 'POST') {
+    if (s1 === 'users' && !s2 && method === 'POST') {
       const username = (B.username || '').toLowerCase();
       if (!/^[a-z0-9_]{3,20}$/.test(username)) return err(400, 'Username: 3-20 chars, letters/numbers/_ only');
       if (d.users.some((u) => u.username.toLowerCase() === username)) return err(400, 'Username already taken');
@@ -417,10 +419,11 @@ export async function mockApi(method, path, body, token) {
 
     if (s1 === 'users' && s2) {
       const u = fullUser(d, s2); if (!u) return err(404, 'User not found');
+      if (u.role==='owner' || me.id===u.id) return err(400,'Cannot manage this account');
       if (s3 === 'credit' && method === 'POST') {
         const amt = num(B.amount);
         if (!amt || amt <= 0) return err(400, 'Enter a valid amount');
-        db.txn(d, u, 'adjustment', amt, null, B.note || 'Coins credited by owner');
+        db.txn(d, u, 'adjustment', amt, null, B.note || 'Coins credited by staff');
         db.save(d); db.audit(me.id, 'user.credit', u.username, String(amt));
         return ok({ user: pubUser(u) });
       }
@@ -428,7 +431,7 @@ export async function mockApi(method, path, body, token) {
         const amt = num(B.amount);
         if (!amt || amt <= 0) return err(400, 'Enter a valid amount');
         if (u.balance < amt) return err(400, 'User balance too low');
-        db.txn(d, u, 'adjustment', -amt, null, B.note || 'Coins debited by owner');
+        db.txn(d, u, 'adjustment', -amt, null, B.note || 'Coins debited by staff');
         db.save(d); db.audit(me.id, 'user.debit', u.username, String(amt));
         return ok({ user: pubUser(u) });
       }

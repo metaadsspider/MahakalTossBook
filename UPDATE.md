@@ -1,14 +1,20 @@
 # Update the existing Mahakal site
 
-This package contains the frontend, Cloudflare Worker and local regression tests. Your existing D1 binding is preserved. No schema migration is required. Do not run setup, replace the database or change your existing Worker secrets. The release changes session validation. Users will sign in again with their existing passwords. The owner ID from your setup response was `spidyadsagency`. A password set during the rejected second setup attempt has no effect.
+This package contains the frontend, Cloudflare Worker and local regression tests. Your existing D1 binding is preserved. No schema migration is required. Do not run setup, replace the database or change your existing Worker secrets. Existing admins receive expanded access as soon as the Worker deploys. Review the Admins list before deployment.
+
+## Admin access
+
+Owners and admins can use Overview, Users & Coins, Matches, Deposits, Withdrawals, Referrals, Admins and Audit Log. This includes changing player balances, issuing temporary passwords and managing other admin accounts. Staff cannot manage their own or the owner's account through these tools. Only owners can access Settings. The public settings endpoint still supplies the branding, links and limits that the player app displays.
+
+After deployment, sign in as an admin in a separate browser profile and confirm the eight tabs appear. The owner should still have all nine. If an older admin interface is cached, refresh the page.
 
 ## Set up password recovery after deploying
 
 1. In Owner Panel → Settings, save your real private Telegram support username under **Password recovery Telegram**. You can enter @username or a direct https://t.me/username link. A blank value uses the configured Get-ID contact when it is a direct chat. Use a human support account. A channel or bot may not accept a draft. No contact is hardcoded for recovery.
 2. Set Site name and Site logo URL there if desired. The app uses Mahakal Toss Book for a blank or legacy TOSS KING name and the bundled Mahakal SVG when the URL is blank or fails to load.
 3. On Login, choose **Forgot password?**, enter the user ID and choose **Open Telegram**. Review and send the draft. If the Telegram app opens without the draft, use **Copy request**. Opening this chat does not change a password.
-4. The owner should verify account ownership via a previously established contact. A user ID alone is insufficient. Never ask for passwords, PINs or one-time codes. Go to **Users & Coins**, search for the exact ID and select **Reset password**. Confirm verification, then select **Generate temporary password**. Copy the details before closing and share privately with the verified user. If you lose the password, issue another.
-5. The new password replaces the previous login immediately, clears failed attempts and invalidates prior sessions. The user must change it at sign-in. The withdrawal password, balances, ban status and existing terms acceptance remain unchanged. There is no automatic time limit on a temporary password. Only the owner can issue one, and the owner cannot reset their own login here.
+4. The owner or admin should verify account ownership via a previously established contact. A user ID alone is insufficient. Never ask for passwords, PINs or one-time codes. Go to **Users & Coins**, search for the exact ID and select **Reset password**. Confirm verification, then select **Generate temporary password**. Copy the details before closing and share privately with the verified user. If you lose the password, issue another.
+5. The new password replaces the previous login immediately, clears failed attempts and invalidates prior sessions. The user must change it at sign-in. The withdrawal password, balances, ban status and existing terms acceptance remain unchanged. There is no automatic time limit on a temporary password. Owners and admins can issue one for other non-owner accounts.
 
 ## Install on Windows
 
@@ -26,7 +32,7 @@ cd ..
 git status
 git add .gitignore README.md UPDATE.md web/src web/public web/index.html web/package.json web/package-lock.json web/vite.config.js web/.env.production worker/src/index.js worker/schema.sql tests
 git diff --cached --stat
-git commit -m "Add Telegram recovery, branded user header and responsive dashboard"
+git commit -m "Allow staff management and restrict settings to owner"
 git push origin main
 ```
 

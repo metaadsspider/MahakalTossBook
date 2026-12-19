@@ -63,7 +63,7 @@ never changes when you go live.
 | Role   | ID     | Password   | Notes                                   |
 |--------|--------|------------|-----------------------------------------|
 | Owner  | owner  | owner123   | full panel + finances + create users    |
-| Admin  | admin  | admin123   | matches, deposits, withdrawals, users    |
+| Admin  | admin  | admin123   | all management tabs except Settings    |
 | User   | demo   | demo123    | already onboarded (has balance)          |
 | User   | fresh  | fresh123   | NEW user → forced onboarding wizard      |
 
@@ -78,14 +78,14 @@ never changes when you go live.
 | Live countdown match cards, team banners, BET ON TOSS | `components/MatchCard.jsx` |
 | Bet at 95% rate, win credited automatically | `lib/mock/mockApi.js` `betCreate` → `adminSetResult` settlement |
 | Deposit / Withdraw → Telegram redirect | `pages/WalletPage.jsx` (reads link from Settings) |
-| Owner creates users with temp ID/pass | `panels/tabs/UsersTab.jsx` |
+| Owner or admin creates users with temp ID/pass | `panels/tabs/UsersTab.jsx` |
 | Forced first-login onboarding | `pages/OnboardingPage.jsx` + guard in `App.jsx` |
 | Withdrawal password + one pending withdrawal at a time | `lib/mock/mockApi.js` `withdrawCreate` |
 | Strict terms (same account, no sharing, no 3rd party, no fake SS, 18+, legal countries) | `pages/TermsBody.jsx` |
 | Brute-force protection (5 fails → 15 min lock) | `lib/mock/mockApi.js` `authLogin` |
 | Referral links + how much came from each link | `panels/tabs/ReferralsTab.jsx`, `?ref=CODE` capture |
 | "Get ID from Telegram" button for new visitors | `pages/LoginPage.jsx` |
-| Owner sees all balances + credit/debit coins | `panels/tabs/DashboardTab.jsx`, `UsersTab.jsx` |
+| Owner or admin sees all balances + credit/debit coins | `panels/tabs/DashboardTab.jsx`, `UsersTab.jsx` |
 | Security headers | `vercel.json` |
 
 ## 4. Deploy the frontend to Vercel
@@ -121,8 +121,8 @@ The complete, zero-dependency Worker lives in `worker/`. The mock API in
 | Public | `GET /api/settings` |
 | Auth | `POST /api/auth/login` (brute-force lockout), `POST /api/auth/change-password`, `POST /api/auth/set-withdrawal-password`, `POST /api/auth/change-withdrawal-password` |
 | User | `GET /api/me`, `POST /api/me/accept-tc`, `GET /api/matches`, `GET/POST /api/bets`, `GET /api/passbook`, `GET/POST /api/deposits`, `GET/POST /api/withdrawals` (one-pending rule + withdrawal password), `GET /api/referral/me` |
-| Admin | matches CRUD + `POST /api/admin/matches/:id/result` (auto-settles all bets at the match rate), deposits/withdrawals approve/reject (reject auto-refunds), users list + ban/unban, referral links CRUD, settings |
-| Owner | overview + finances, create user (temp password), credit/debit coins, reset password, audit log |
+| Admin | matches CRUD + `POST /api/admin/matches/:id/result` (auto-settles all bets at the match rate), deposits/withdrawals approve/reject (reject auto-refunds), users list + ban/unban, referral links, finances, coins, user and admin management, password resets and audit log |
+| Owner | All admin functions plus exclusive access to Settings |
 
 ### Security implemented in the Worker
 

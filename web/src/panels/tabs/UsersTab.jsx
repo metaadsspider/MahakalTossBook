@@ -5,8 +5,9 @@ import { GET, POST, PATCH } from '../../lib/api';
 import { Modal, toast, Icons } from '../../components/ui';
 import { money, dateStr, copyText } from '../../lib/format';
 
-/* Owner: all users + balances + create user + credit/debit. Admin: view + ban. */
-export default function UsersTab({ isOwner, adminsOnly }) {
+/* Owner and admin share account management. */
+export default function UsersTab({ adminsOnly }) {
+  const {user:actor}=useAuth();
   const [rows, setRows] = useState(null);
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
@@ -20,7 +21,7 @@ export default function UsersTab({ isOwner, adminsOnly }) {
   }, [q, adminsOnly]);
   useEffect(() => { const timer=setTimeout(load,250); return ()=>clearTimeout(timer); }, [load]);
 
-  const title = adminsOnly ? 'Admin Accounts' : isOwner ? 'Users — Balances & Coins' : 'Users';
+  const title = adminsOnly ? 'Admin Accounts' : 'Users — Balances & Coins';
 
   return (
     <>
@@ -33,9 +34,7 @@ export default function UsersTab({ isOwner, adminsOnly }) {
               placeholder="Search username…" value={q} onChange={(e) => setQ(e.target.value.toLowerCase())}
             />
           )}
-          {isOwner && (
-            <button className="btn btn-sm" onClick={() => setCreating(true)}>＋ Create {adminsOnly ? 'Admin' : 'User'}</button>
-          )}
+          <button className="btn btn-sm" onClick={() => setCreating(true)}>＋ Create {adminsOnly ? 'Admin' : 'User'}</button>
         </div>
       </div>
 
@@ -61,9 +60,7 @@ export default function UsersTab({ isOwner, adminsOnly }) {
                   <td data-label="Balance"><b className="gold">{money(u.balance)}</b></td>
                   {!adminsOnly && (
                     <td data-label="Referred by">
-                      {isOwner ? (
                         <button className="link small" onClick={() => setAction({ user: u, kind: 'ref' })}>{u.referredBy ? <b className="gold">{u.referredBy}</b> : <span className="muted">set —</span>}</button>
-                      ) : (u.referredBy ? <span className="chip gray">{u.referredBy}</span> : <span className="muted">—</span>)}
                     </td>
                   )}
                   <td data-label="Deposited" className="small">{money(u.totalDeposited)}</td>
@@ -72,18 +69,18 @@ export default function UsersTab({ isOwner, adminsOnly }) {
                     {u.banned ? <span className="chip red">Banned</span> : <span className="chip green">Active</span>}
                   </td>
                   <td>
-                    <div className="pactions">
-                      {isOwner && !adminsOnly && (
+                    {actor.id === u.id ? <span className="muted small">Your account</span> : <div className="pactions">
+                      {!adminsOnly && (
                         <>
                           <button className="btn btn-sm" onClick={() => setAction({ user: u, kind: 'credit' })}>+ Coins</button>
                           <button className="btn btn-sm btn-dark" onClick={() => setAction({ user: u, kind: 'debit' })}>− Coins</button>
                         </>
                       )}
-                      {isOwner && <button className="btn btn-sm btn-dark" onClick={() => setAction({ user: u, kind: 'temp' })}>Reset password</button>}
+                      <button className="btn btn-sm btn-dark" onClick={() => setAction({ user: u, kind: 'temp' })}>Reset password</button>
                       {!u.banned
                         ? <button className="btn btn-sm btn-red" onClick={() => POST(`/admin/users/${u.id}/ban`, { reason: 'rule violation' }).then(load).catch((e) => toast(e.message, 'err'))}>Ban</button>
                         : <button className="btn btn-sm btn-green" onClick={() => POST(`/admin/users/${u.id}/unban`).then(load).catch((e) => toast(e.message, 'err'))}>Unban</button>}
-                    </div>
+                    </div>}
                   </td>
                 </tr>
               ))}
@@ -99,7 +96,7 @@ export default function UsersTab({ isOwner, adminsOnly }) {
   );
 }
 
-/* ---------- create user (owner) ---------- */
+/* ---------- create user or admin ---------- */
 function CreateUserModal({ adminsOnly, onClose, onCreated }) {
   const [f, setF] = useState({ username: '', tempPassword: '', balance: 0, referredBy: '', role: adminsOnly ? 'admin' : 'user' });
   const [codes, setCodes] = useState([]);

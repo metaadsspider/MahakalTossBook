@@ -536,8 +536,8 @@ async function handle(request, env) {
 
     if (seg[1] === 'users' && method === 'GET') {
       const rows = await env.DB.prepare(
-        `SELECT *, (SELECT code FROM referral_codes WHERE user_id=users.id ORDER BY created_at LIMIT 1) personal_code FROM users WHERE role != 'owner' AND (role='user' OR ?='owner') ${query.role==='admin'? "AND role='admin'" : query.role==='user'?"AND role='user'":''} ${query.q ? 'AND username LIKE ?' : ''} ORDER BY balance DESC LIMIT 500`
-      ).bind(me.role, ...(query.q ? ['%' + query.q.toLowerCase() + '%'] : [])).all();
+        `SELECT *, (SELECT code FROM referral_codes WHERE user_id=users.id ORDER BY created_at LIMIT 1) personal_code FROM users WHERE role IN ('user','admin') ${query.role==='admin'? "AND role='admin'" : query.role==='user'?"AND role='user'":''} ${query.q ? 'AND username LIKE ?' : ''} ORDER BY balance DESC LIMIT 500`
+      ).bind(...(query.q ? ['%' + query.q.toLowerCase() + '%'] : [])).all();
       return ok(rows.results.map(pubUser), request, env);
     }
     if (seg[1] === 'users' && seg[2] && method === 'PATCH') {
@@ -546,15 +546,14 @@ async function handle(request, env) {
         const exists = await env.DB.prepare('SELECT code FROM referral_codes WHERE code = ? AND (user_id IS NULL OR user_id<>?)').bind(code,seg[2]).first();
         if (!exists) return bad('Unknown referral code', null, request, env);
       }
-      if (me.role !== 'owner') return json({ok:false,error:'Only the owner can edit referrals'},403,request,env);
       const updated = await env.DB.prepare('UPDATE users SET referred_by = ? WHERE id = ? AND role = ?').bind(code, seg[2], 'user').run();
       if (!updated.meta.changes) return bad('Player not found',null,request,env);
       return ok({ updated: true }, request, env);
     }
     if (seg[1] === 'users' && seg[2] && ['ban','unban'].includes(seg[3]) && method === 'POST') {
       const banned = seg[3] === 'ban';
-      const update = await env.DB.prepare("UPDATE users SET banned = ? WHERE id = ? AND (role='user' OR (role='admin' AND ?='owner'))")
-        .bind(+banned,seg[2],me.role).run();
+      const update = await env.DB.prepare("UPDATE users SET banned = ? WHERE id = ? AND role IN ('user','admin') AND id<>?")
+        .bind(+banned,seg[2],me.id).run();
       if (!update.meta.changes) return bad('Cannot change this account',null,request,env);
       await audit(env,me.id,'user.'+seg[3],seg[2],String(body.reason || '').slice(0,120));
       return ok(banned ? {banned:true} : {unbanned:true},request,env);
@@ -578,9 +577,9 @@ async function handle(request, env) {
     }
 
     if (seg[1] === 'settings') {
+      if (me.role !== 'owner') return json({ok:false,error:'Only the owner can access settings'},403,request,env);
       if (method === 'GET') return ok(await getSettings(env), request, env);
       if (method === 'PUT') {
-        if (me.role !== 'owner') return json({ ok: false, error: 'Only the owner can edit settings' }, 403, request, env);
         if (body.telegram_recovery_url && !/^https:\/\/t\.me\/[a-z][a-z0-9_]{3,31}$/i.test(body.telegram_recovery_url))
           return bad('Use a direct Telegram support link',null,request,env);
         const limits = {...await getSettings(env), ...body};
@@ -619,7 +618,9 @@ async function handle(request, env) {
 
   /* ============ OWNER ONLY ============ */
   if (seg[0] === 'owner') {
-    const g = requireUser(me, request, env, ['owner']);
+    // Keep the existing /owner URLs. Only these operations are shared with admins.
+    const shared = ['overview','users','audit'].includes(seg[1]);
+    const g = requireUser(me, request, env, shared ? ['owner','admin'] : ['owner']);
     if (g) return g;
 
     if (seg[1] === 'overview' && method === 'GET') {
@@ -664,7 +665,7 @@ async function handle(request, env) {
         env.DB.prepare('INSERT INTO referral_codes (code, label, user_id, created_at) VALUES (?,?,?,?)').bind(code, username + ' personal link', id, now())
       ];
       if (balance > 0) stmts.push(env.DB.prepare('INSERT INTO transactions (id, user_id, type, amount, balance_after, ref, note, status, created_at) VALUES (?,?,"adjustment",?,?,NULL,?,"done",?)')
-        .bind(uid('t'), id, balance, balance, 'Opening coins by owner', now()));
+        .bind(uid('t'), id, balance, balance, 'Opening coins', now()));
       await env.DB.batch(stmts);
       await audit(env, me.id, 'user.create', username, `role=${role} temp-pass issued`);
       return ok({ user: { id: id, username, balance, role }, tempPassword: temp, personalCode: code }, request, env);
@@ -673,7 +674,7 @@ async function handle(request, env) {
     if (seg[1] === 'users' && seg[2] && method === 'POST') {
       const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(seg[2]).first();
       if (!u) return bad('User not found', null, request, env);
-      if (u.role === 'owner') return bad('Not allowed on owner account', null, request, env);
+      if (u.role === 'owner' || u.id === me.id) return bad('Cannot manage this account', null, request, env);
 
       if (seg[3] === 'credit' || seg[3] === 'debit') {
         const amount = +body.amount;
@@ -683,7 +684,7 @@ async function handle(request, env) {
         const [ledger] = await env.DB.batch([
           env.DB.prepare(`INSERT INTO transactions(id,user_id,type,amount,balance_after,note,created_at)
             SELECT ?,id,'adjustment',?,round(balance+?,2),?,? FROM users WHERE id=? AND balance>=? RETURNING balance_after`)
-            .bind(id,delta,delta,String(body.note||'Owner '+seg[3]).slice(0,120),now(),u.id,-delta),
+            .bind(id,delta,delta,String(body.note||me.role+' '+seg[3]).slice(0,120),now(),u.id,-delta),
           env.DB.prepare('UPDATE users SET balance=round(balance+?,2) WHERE id=? AND EXISTS(SELECT 1 FROM transactions WHERE id=?)').bind(delta,u.id,id),
           env.DB.prepare('INSERT INTO audit_log SELECT ?,?,?,?,?,? FROM transactions WHERE id=?').bind(uid('a'),me.id,'user.'+seg[3],u.username,String(amount),now(),id)
         ]);

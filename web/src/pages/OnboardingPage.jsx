@@ -62,7 +62,7 @@ function StepPass({ onDone }) {
       <div className="modal-title" style={{ marginBottom: 8 }}><Icons.lock style={{ width: 18, height: 18, color: 'var(--gold)', verticalAlign: -4 }} /> Change Login Password</div>
       <div className="sec-note">Your account was created with a <b>temporary password</b>. You must set your own password now — this is compulsory.</div>
       <div className="field"><label>Current (temporary) password</label>
-        <input type="password" value={oldP} onChange={(e) => setOld(e.target.value)} placeholder="Given by owner" /></div>
+        <input type="password" value={oldP} onChange={(e) => setOld(e.target.value)} placeholder="Temporary password" /></div>
       <div className="field"><label>New password</label>
         <input type="password" value={newP} onChange={(e) => setNew(e.target.value)} placeholder="Min 6 characters" /></div>
       <div className="field"><label>Confirm new password</label>

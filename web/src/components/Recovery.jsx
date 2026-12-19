@@ -9,7 +9,7 @@ export default function Recovery({settings, username, onClose}) {
   const valid = /^[a-z0-9_]{3,20}$/i.test(id.trim());
   const message = `Hi, I forgot my ${bookName(settings)} login password. My user ID is ${id.trim()}. Please verify my account and issue a new temporary password.`;
   return <Modal title="Forgot password?" onClose={onClose}>
-    <p className="recovery-note">Request a temporary login password from the owner on Telegram. After verification, sign in with it and choose a new password.</p>
+    <p className="recovery-note">Request a temporary login password from support on Telegram. After verification, sign in with it and choose a new password.</p>
     <div className="field">
       <label htmlFor="recovery-id">User ID</label>
       <input id="recovery-id" autoCapitalize="none" autoComplete="username" maxLength={20} value={id} placeholder="Your game ID" onChange={e=>setId(e.target.value)} />

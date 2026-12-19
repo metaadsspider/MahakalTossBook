@@ -124,9 +124,40 @@ with sync_playwright() as pw:
         click('Update Password')
         page.wait_for_url('http://127.0.0.1:4174/')
         page.reload()
-        page.get_by_text(user,exact=True).first.wait_for()
+        page.locator('.book-head strong').wait_for()
+        click('Profile')
+        click('Logout')
+        login('localowner','new-local')
+        click('Admins')
+        click('＋ Create Admin')
+        page.get_by_placeholder('lowercase, 3-20 chars').fill('localstaff')
+        page.get_by_placeholder('auto-generate').fill('local-temp')
+        click('Create Account')
+        page.locator('.tp').first.wait_for()
+        page.locator('.x-btn').click()
+        click('Logout')
+        page.wait_for_url('**/login')
+        private=[]
+        page.on('request',lambda r: private.append(r.url) if '/api/admin/settings' in r.url else None)
+        login('localstaff','local-temp')
+        setup()
+        page.wait_for_url('**/panel')
+        page.get_by_text('House P/L',exact=True).wait_for()
+        assert page.locator('.panel-nav button').count()==8
+        assert page.get_by_role('button',name='Settings',exact=True).count()==0
+        for tab in ['Users & Coins','Matches','Deposits','Withdrawals','Referrals','Admins','Audit Log']:
+            click(tab)
+            page.wait_for_timeout(400)
+            layout('admin '+tab)
+            if tab=='Users & Coins':
+                for action in ['＋ Create User','+ Coins','− Coins','Reset password']:
+                    page.get_by_role('button',name=action,exact=True).first.wait_for()
+            if tab=='Admins':
+                page.get_by_role('button',name='＋ Create Admin').wait_for()
+                page.get_by_text('Your account',exact=True).wait_for()
+        assert not private,private
         assert not errors,errors
-        print('Browser owner + mobile player passed')
+        print('Browser owner, mobile player and admin permissions passed')
     except Exception:
         print(page.url,page.locator('body').inner_text()[:500],errors)
         raise

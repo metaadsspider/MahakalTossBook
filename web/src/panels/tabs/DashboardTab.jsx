@@ -3,7 +3,7 @@ import {GET} from '../../lib/api';
 import {money} from '../../lib/format';
 import {Icons} from '../../components/ui';
 
-export default function DashboardTab({isOwner,select,needsContact}) {
+export default function DashboardTab({select,needsContact}) {
   const [data,setData]=useState(null);
   const [error,setError]=useState('');
   const [revision,refresh]=useState(0);
@@ -12,12 +12,12 @@ export default function DashboardTab({isOwner,select,needsContact}) {
     let active=true;
     setBusy(true);
     setError('');
-    Promise.all([GET('/admin/stats'),isOwner ? GET('/owner/overview') : null])
+    Promise.all([GET('/admin/stats'),GET('/owner/overview')])
       .then(([stats,over])=>{if(active)setData({stats,over,time:new Date()})})
       .catch(e=>{if(active)setError(e.message)})
       .finally(()=>{if(active)setBusy(false)});
     return ()=>{active=false};
-  },[isOwner,revision]);
+  },[revision]);
   const reload=<button className="refresh" disabled={busy} onClick={()=>refresh(n=>n+1)}>
     <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" strokeWidth="2" fill="none" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>{busy?'Updating…':'Refresh'}</button>;
   if (!data) return <div className="center-screen">{error ? <>{error}{reload}</> : <div className="spin"/>}</div>;
@@ -61,9 +61,9 @@ export default function DashboardTab({isOwner,select,needsContact}) {
       <section><h2>Accounts</h2>
         {row('Banned players',s.bannedUsers)}
         {o && row('Admins',o.admins)}
-        {isOwner && <button className="shortcut" onClick={()=>select('users')}><Icons.lock/> Reset a user password <span>→</span></button>}
+        <button className="shortcut" onClick={()=>select('users')}><Icons.lock/> Reset a user password <span>→</span></button>
         <button className="shortcut" onClick={()=>select('matches')}><Icons.trophy/> Manage matches <span>→</span></button>
-        {isOwner && <button className="shortcut" onClick={()=>select('audit')}><Icons.book/> View audit log <span>→</span></button>}
+        <button className="shortcut" onClick={()=>select('audit')}><Icons.book/> View audit log <span>→</span></button>
       </section>
     </div>
   </div>;

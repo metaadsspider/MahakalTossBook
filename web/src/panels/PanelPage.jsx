@@ -11,17 +11,7 @@ import UsersTab from './tabs/UsersTab';
 import ReferralsTab from './tabs/ReferralsTab';
 import SettingsTab from './tabs/SettingsTab';
 
-const ADMIN_TABS = [
-  { id: 'dash', label: 'Dashboard', icon: Icons.chart },
-  { id: 'matches', label: 'Matches', icon: Icons.trophy },
-  { id: 'deposits', label: 'Deposits', icon: Icons.wallet },
-  { id: 'withdrawals', label: 'Withdrawals', icon: Icons.bolt },
-  { id: 'users', label: 'Users', icon: Icons.users },
-  { id: 'referrals', label: 'Referrals', icon: Icons.gift },
-  { id: 'settings', label: 'Settings', icon: Icons.layers }
-];
-
-const OWNER_TABS = [
+const PANEL_TABS = [
   { id: 'dash', label: 'Overview', icon: Icons.chart },
   { id: 'users', label: 'Users & Coins', icon: Icons.users },
   { id: 'matches', label: 'Matches', icon: Icons.trophy },
@@ -39,7 +29,7 @@ export default function PanelPage() {
   const [tab, setTab] = useState('dash');
   const [settings, setSettings] = useState(null);
   const isOwner = user.role === 'owner';
-  const tabs = isOwner ? OWNER_TABS : ADMIN_TABS;
+  const tabs = PANEL_TABS.filter(t => isOwner || t.id !== 'settings');
 
   const loadSettings = useCallback(async (saved) => {
     try {
@@ -49,7 +39,7 @@ export default function PanelPage() {
     } catch(e) { toast(e.message,'err'); }
   }, [setBrand]);
   const select = id => { setTab(id); window.scrollTo(0,0); };
-  useEffect(() => { if (user.role !== 'user') loadSettings(); }, [loadSettings,user.role]);
+  useEffect(() => { if (isOwner) loadSettings(); }, [loadSettings,isOwner]);
 
   if (user.role !== 'admin' && user.role !== 'owner') {
     return (
@@ -88,15 +78,15 @@ export default function PanelPage() {
       </nav>
 
       <div className="panel-body">
-        {tab === 'dash' && <DashboardTab isOwner={isOwner} select={select} needsContact={isOwner && settings && !recoveryContact(settings)} />}
+        {tab === 'dash' && <DashboardTab select={select} needsContact={isOwner && settings && !recoveryContact(settings)} />}
         {tab === 'matches' && <MatchesTab />}
         {tab === 'deposits' && <OpsTab kind="deposits" />}
         {tab === 'withdrawals' && <OpsTab kind="withdrawals" />}
-        {tab === 'users' && <UsersTab isOwner={isOwner} />}
+        {tab === 'users' && <UsersTab />}
         {tab === 'referrals' && <ReferralsTab />}
-        {tab === 'admins' && isOwner && <UsersTab isOwner adminsOnly />}
-        {tab === 'audit' && isOwner && <AuditList />}
-        {tab === 'settings' && <SettingsTab settings={settings} reload={loadSettings} isOwner={isOwner} />}
+        {tab === 'admins' && <UsersTab adminsOnly />}
+        {tab === 'audit' && <AuditList />}
+        {tab === 'settings' && isOwner && <SettingsTab settings={settings} reload={loadSettings} isOwner={isOwner} />}
       </div>
     </div>
   );
