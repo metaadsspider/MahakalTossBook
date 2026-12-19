@@ -14,7 +14,8 @@ export default function LoginPage() {
   const [password, setP] = useState('');
   const [busy, setBusy] = useState(false);
   const [forgot,setForgot] = useState(false);
-  const ref = localStorage.getItem(REF_KEY) || '';
+  const incoming = new URLSearchParams(window.location.search).get('ref');
+  const ref = incoming && /^[A-Za-z0-9_-]{2,20}$/.test(incoming) ? incoming.toUpperCase() : localStorage.getItem(REF_KEY) || '';
 
 
 
@@ -38,7 +39,7 @@ export default function LoginPage() {
   return (
     <div className="login-wrap">
       <Logo src={settings?.site_logo_url} />
-      <div className="site-name">{bookName(settings)}</div>
+      <h1 className="site-name" style={{marginBottom:0}}>{bookName(settings)}</h1>
 
       <div className="login-card card gold">
         {ref && (
@@ -52,12 +53,12 @@ export default function LoginPage() {
         )}
         <form onSubmit={go}>
           <div className="field">
-            <label>User ID</label>
-            <input value={username} onChange={(e) => setU(e.target.value)} placeholder="Your game ID" autoCapitalize="none" autoComplete="username" />
+            <label htmlFor="login-user">User ID</label>
+            <input id="login-user" value={username} onChange={(e) => setU(e.target.value)} placeholder="Your game ID" autoCapitalize="none" autoComplete="username" />
           </div>
           <div className="field">
-            <label>Password</label>
-            <input type="password" value={password} onChange={(e) => setP(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
+            <label htmlFor="login-password">Password</label>
+            <input id="login-password" type="password" value={password} onChange={(e) => setP(e.target.value)} placeholder="••••••••" autoComplete="current-password" />
           </div>
           <button className="btn" disabled={busy} type="submit">
             {busy ? 'Logging in…' : 'Login'}

@@ -1,3 +1,4 @@
+import {metadata, updateMetadata} from './seo';
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { GET, token, REF_KEY } from './lib/api';
@@ -92,9 +93,11 @@ export default function App() {
     window.addEventListener('focus',sync);
     return ()=>{active=false;window.removeEventListener('focus',sync)};
   },[]);
-  useEffect(()=>{document.title=bookName(brand)},[brand]);
   const [ready, setReady] = useState(false);
   const loc = useLocation();
+  useEffect(()=>{
+    if (ready) updateMetadata(metadata(loc.pathname,bookName(brand),!!user));
+  },[ready,loc.pathname,brand,user]);
   const nav = useNavigate();
 
   const refreshMe = useCallback(async () => {
@@ -134,7 +137,7 @@ export default function App() {
   /* routing guards */
   useEffect(() => {
     if (!ready) return;
-    const pub = loc.pathname === '/login' || loc.pathname === '/terms';
+    const pub = loc.pathname === '/' || loc.pathname === '/login' || loc.pathname === '/terms';
     if (!user && !pub) nav('/login', { replace: true });
     if (user && loc.pathname !== '/terms') {
       const pending = user.mustChangePassword || !user.hasWithdrawalPassword || !user.tcAccepted;
@@ -158,7 +161,7 @@ export default function App() {
         <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/onboarding" element={<Guard><OnboardingPage /></Guard>} />
-            <Route path="/" element={<Guard><HomePage /></Guard>} />
+            <Route path="/" element={user ? <Guard><HomePage /></Guard> : <LoginPage />} />
             <Route path="/wallet" element={<Guard><WalletPage /></Guard>} />
             <Route path="/bets" element={<Guard><BetsPage /></Guard>} />
             <Route path="/passbook" element={<Guard><PassbookPage /></Guard>} />

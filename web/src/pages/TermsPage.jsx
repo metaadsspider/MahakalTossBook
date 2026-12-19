@@ -10,7 +10,7 @@ export default function TermsPage() {
     <AppShell>
       <div className="page">
         <div className="between" style={{ margin: '14px 4px' }}>
-          <div className="site-name" style={{ fontSize: 20 }}>Rules &amp; Terms</div>
+          <h1 className="site-name" style={{ fontSize: 20, marginBottom: 0 }}>Rules &amp; Terms</h1>
           <button className="link small" onClick={() => window.history.state?.idx ? nav(-1) : nav(user ? '/profile' : '/login')}>‹ Back</button>
         </div>
         <div className="card gold">
