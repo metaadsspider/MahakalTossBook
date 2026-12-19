@@ -65,11 +65,11 @@ export default function WalletPage() {
         ))}
       </div>
 
-      {mode === 'deposit' && <DepositModal settings={settings} onClose={() => setMode(null)} onDone={load} />}
+      {mode === 'deposit' && <DepositModal settings={settings} onClose={() => setMode(null)} onDone={() => { refreshMe(); load().catch(e=>toast(e.message,'err')); }} />}
       {mode === 'withdraw' && (
         <WithdrawModal
           settings={settings} hasWPass={user.hasWithdrawalPassword} blocked={pendingW}
-          onClose={() => setMode(null)} onDone={load}
+          onClose={() => setMode(null)} onDone={() => { refreshMe(); load().catch(e=>toast(e.message,'err')); }}
         />
       )}
     </AppShell>
@@ -102,7 +102,7 @@ function DepositModal({ settings, onClose, onDone }) {
     <Modal title="💰 Deposit Coins" onClose={onClose}>
       {!done ? (
         <>
-          <div className="sec-note">Minimum deposit <b>{money(settings?.min_deposit || 100)}</b>. After submitting, you will be redirected to our <b>Telegram</b> to send the payment — coins are added only after verification.</div>
+          <div className="sec-note">Minimum deposit <b>{money(settings?.min_deposit || 100)}</b>. After submitting, open our <b>Telegram</b> to send the payment — coins are added only after verification.</div>
           <div className="row2">
             <div className="field">
               <label>Amount (₹)</label>

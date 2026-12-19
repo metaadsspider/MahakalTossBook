@@ -28,8 +28,8 @@ export default function DashboardTab({ isOwner }) {
         {S('Pending Deposits', stats.pendingDeposits)}
         {S('Pending Withdrawals', stats.pendingWithdrawals)}
         {S('Open Bets', stats.openBets)}
-        {S("Today's Bets", stats.todayBets)}
-        {S("Today's Volume", money(stats.todayVolume))}
+        {S("Bets (24h)", stats.todayBets)}
+        {S("Volume (24h)", money(stats.todayVolume))}
         {S('Banned IDs', stats.bannedUsers)}
       </div>
 
@@ -47,7 +47,7 @@ export default function DashboardTab({ isOwner }) {
           <div className="list-item mt14" style={{ background: 'rgba(245,200,66,0.05)', borderColor: 'rgba(201,162,39,0.4)' }}>
             <Icons.bolt style={{ width: 17, height: 17, color: 'var(--gold)' }} />
             <div className="li-title small" style={{ textTransform: 'none' }}>
-              House P/L = total stakes − total win payouts (at 95 rate). Users&apos; total balance: <b className="gold">{money(over.totalUserBalance)}</b>
+              House P/L = total stakes − total win payouts. Users&apos; total balance: <b className="gold">{money(over.totalUserBalance)}</b>
             </div>
           </div>
         </>

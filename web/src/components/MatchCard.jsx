@@ -50,7 +50,7 @@ export default function MatchCard({ match, onBet, bellOn, onBell }) {
           <button
             className={'bell-btn' + (bellOn ? ' on' : '')}
             onClick={() => onBell && onBell(match.id)}
-            title="Notify me before toss"
+            disabled={state !== "open"} title="Notify me before toss"
           >
             <Icons.bell />
           </button>

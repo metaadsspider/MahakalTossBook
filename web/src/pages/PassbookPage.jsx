@@ -12,7 +12,9 @@ const TYPE_LABEL = {
 
 export default function PassbookPage() {
   const [txns, setTxns] = useState(null);
-  useEffect(() => { GET('/passbook').then(setTxns).catch(() => {}); }, []);
+  const [error,setError]=useState('');
+  useEffect(() => { GET('/passbook').then(setTxns).catch(e => setError(e.message)); }, []);
+  if (error) return <AppShell><div className="page center-screen" role="alert">{error}<button className="btn" onClick={()=>location.reload()}>Retry</button></div></AppShell>;
   if (!txns) return <AppShell><div className="page center-screen"><Spinner /></div></AppShell>;
 
   return (

@@ -11,16 +11,36 @@ export default function HomePage() {
   const [tab, setTab] = useState('toss');
   const [matches, setMatches] = useState(null);
   const [betMatch, setBetMatch] = useState(null);
-  const [bells, setBells] = useState(() => JSON.parse(localStorage.getItem('tossking_bells') || '{}'));
+  const [bells, setBells] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('tossking_bells')) || {}; } catch { return {}; }
+  });
 
   const load = () => GET('/matches').then((m) => setMatches(m.sort((a, b) => a.endTime - b.endTime))).catch((e) => toast(e.message, 'err'));
-  useEffect(() => { load(); const iv = setInterval(load, 30000); return () => clearInterval(iv); }, []);
+  useEffect(() => { load(); const iv = setInterval(()=>{ if (!document.hidden) { load(); refreshMe(); } }, 30000); return () => clearInterval(iv); }, []);
+
+  useEffect(() => {
+    if (!matches) return;
+    const tick = () => {
+      const next = {...bells};
+      let changed = false;
+      for (const m of matches) {
+        if (!next[m.id] || m.endTime-Date.now()>60000) continue;
+        if (!m.result && m.endTime>Date.now()) toast(m.title+' starts in less than a minute','ok');
+        delete next[m.id];
+        changed=true;
+      }
+      if (changed) { setBells(next); localStorage.setItem('tossking_bells',JSON.stringify(next)); }
+    };
+    tick();
+    const timer=setInterval(tick,5000);
+    return ()=>clearInterval(timer);
+  },[matches,bells]);
 
   const toggleBell = (id) => {
     const next = { ...bells, [id]: !bells[id] };
     setBells(next);
     localStorage.setItem('tossking_bells', JSON.stringify(next));
-    toast(bells[id] ? 'Reminder off' : 'We will remind you before the toss 🔔');
+    toast(bells[id] ? 'Reminder off' : 'Reminder on while Home is open 🔔');
   };
 
   return (
@@ -49,7 +69,7 @@ export default function HomePage() {
         ) : (
           matches
             .filter((m) => m.state !== 'settled')
-            .concat(matches.filter((m) => m.state === 'settled').slice(0, 1))
+            .concat(matches.filter((m) => m.state === 'settled' && Date.now() - (m.settledAt || 0) < 7200000).sort((a,b)=>b.settledAt-a.settledAt))
             .map((m) => (
               <MatchCard key={m.id} match={m} onBet={setBetMatch} bellOn={!!bells[m.id]} onBell={toggleBell} />
             ))

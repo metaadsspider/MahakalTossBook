@@ -62,7 +62,7 @@ export default function MatchesTab() {
                   <td>
                     <div className="pactions">
                       {!m.result && <button className="btn btn-sm btn-green" onClick={() => setResultFor(m)}>Set Result</button>}
-                      {m.pool > 0 && <button className="btn btn-sm btn-dark" onClick={() => GET(`/admin/bets?matchId=${m.id}`).then(setBetsOf).catch(() => {})}>Bets</button>}
+                      {m.pool > 0 && <button className="btn btn-sm btn-dark" onClick={() => GET(`/admin/bets?matchId=${m.id}`) .then(list=>setBetsOf(list.map(b=>({...b,team:b.side==='A'?m.teamA.name:m.teamB.name})))).catch(e=>toast(e.message,'err'))}>Bets</button>}
                       {!m.result && m.pool === 0 && <button className="btn btn-sm btn-red" onClick={() => DEL(`/admin/matches/${m.id}`).then(() => { toast('Match hidden', 'ok'); load(); }).catch((e) => toast(e.message, 'err'))}>Hide</button>}
                     </div>
                   </td>
@@ -99,7 +99,7 @@ export default function MatchesTab() {
           {betsOf.map((b) => (
             <div className="list-item" key={b.id}>
               <div className="li-main">
-                <div className="li-title">{b.username} → {b.side === 'A' ? resultFor?.teamA.name : resultFor?.teamB.name}</div>
+                <div className="li-title">{b.username} → {b.team}</div>
                 <div className="li-sub"><span>{timeAgoStr(b.createdAt)}</span><span>rate {b.rate}</span></div>
               </div>
               <div style={{ textAlign: 'right' }}>

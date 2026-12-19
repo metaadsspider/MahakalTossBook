@@ -7,7 +7,7 @@ import TermsBody from './TermsBody';
 
 /* First-login wizard: 1) change temp password 2) set withdrawal password 3) accept rules */
 export default function OnboardingPage() {
-  const { user, setUser, refreshMe, logout } = useAuth();
+  const { user, setUser, logout } = useAuth();
   const nav = useNavigate();
   const steps = [
     { key: 'pass', done: !user?.mustChangePassword, title: 'Change Login Password' },
@@ -27,10 +27,10 @@ export default function OnboardingPage() {
       </div>
 
       <div className="login-card card gold">
-        {step === 0 && <StepPass onDone={async () => { await refreshMe(); toast('Login password updated', 'ok'); }} />}
-        {step === 1 && <StepWPass onDone={async () => { await refreshMe(); toast('Withdrawal password set', 'ok'); }} />}
+        {step === 0 && <StepPass onDone={async () => { setUser({...user,mustChangePassword:false}); toast('Login password updated', 'ok'); }} />}
+        {step === 1 && <StepWPass onDone={async () => { setUser({...user,hasWithdrawalPassword:true}); toast('Withdrawal password set', 'ok'); }} />}
         {step === 2 && <StepTc onDone={async () => {
-          await refreshMe();
+          setUser({...user,tcAccepted:true});
           toast('All set — enjoy the game!', 'ok');
           nav(user.role === 'admin' || user.role === 'owner' ? '/panel' : '/');
         }} />}
@@ -54,7 +54,7 @@ function StepPass({ onDone }) {
     setBusy(true);
     try {
       await POST('/auth/change-password', { oldPassword: oldP, newPassword: newP, confirmPassword: cP });
-      onDone();
+      await onDone();
     } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
   return (
@@ -82,7 +82,7 @@ function StepWPass({ onDone }) {
     setBusy(true);
     try {
       await POST('/auth/set-withdrawal-password', { password: p });
-      onDone();
+      await onDone();
     } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
   return (
@@ -90,9 +90,9 @@ function StepWPass({ onDone }) {
       <div className="modal-title" style={{ marginBottom: 8 }}><Icons.shield style={{ width: 18, height: 18, color: 'var(--gold)', verticalAlign: -4 }} /> Set Withdrawal Password</div>
       <div className="sec-note">This password protects your <b>withdrawals</b>. You must enter it every time you request a withdrawal. Keep it different from your login password.</div>
       <div className="field"><label>Withdrawal password</label>
-        <input value={p} onChange={(e) => setP(e.target.value)} placeholder="4+ characters (e.g. 4-digit PIN)" /></div>
+        <input type="password" value={p} onChange={(e) => setP(e.target.value)} placeholder="4+ characters (e.g. 4-digit PIN)" /></div>
       <div className="field"><label>Confirm withdrawal password</label>
-        <input value={c} onChange={(e) => setC(e.target.value)} placeholder="Repeat" /></div>
+        <input type="password" value={c} onChange={(e) => setC(e.target.value)} placeholder="Repeat" /></div>
       <button className="btn" onClick={submit} disabled={busy}>{busy ? 'Saving…' : 'Set Withdrawal Password'}</button>
     </>
   );
@@ -105,7 +105,7 @@ function StepTc({ onDone }) {
     setBusy(true);
     try {
       await POST('/me/accept-tc', {});
-      onDone();
+      await onDone();
     } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
   return (

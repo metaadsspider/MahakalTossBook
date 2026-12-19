@@ -12,11 +12,11 @@ export default function UsersTab({ isOwner, adminsOnly }) {
   const [created, setCreated] = useState(null);
 
   const load = useCallback(() => {
-    GET(adminsOnly ? '/admin/users?all=1' : '/admin/users' + (q ? '?q=' + q : ''))
-      .then((list) => setRows(list.filter((u) => (adminsOnly ? u.role === 'admin' : u.role !== 'owner'))))
+    GET(adminsOnly ? '/admin/users?all=1&role=admin' : '/admin/users?role=user' + (q ? '&q=' + encodeURIComponent(q) : ''))
+      .then((list) => setRows(list.filter((u) => (adminsOnly ? u.role === 'admin' : u.role === 'user'))))
       .catch((e) => toast(e.message, 'err'));
   }, [q, adminsOnly]);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { const timer=setTimeout(load,250); return ()=>clearTimeout(timer); }, [load]);
 
   const title = adminsOnly ? 'Admin Accounts' : isOwner ? 'Users — Balances & Coins' : 'Users';
 

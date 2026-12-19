@@ -1,3 +1,5 @@
+**Existing Mahakal deployment** — Follow [UPDATE.md](UPDATE.md) first. Skip the fresh database and owner setup below. The example accounts only work in mock mode.
+
 # TOSS — Coin Toss Betting Platform (React + Vite)
 
 Dark + gold cricket toss betting web app with **Owner / Admin / User** panels, Telegram-based deposit & withdrawal, auto settlement at 95% rate, referral tracking, and full security rules.
@@ -35,7 +37,7 @@ Users, Referral links, Settings, Audit tabs).
 ```bash
 cd web
 npm install
-npm run dev          # open http://localhost:3000  (the ROOT — not /dist/)
+npm run dev          # open http://127.0.0.1:3000  (the ROOT — not /dist/)
 ```
 
 The app runs in **mock mode** by default — the API is simulated in localStorage
@@ -44,8 +46,8 @@ never changes when you go live.
 
 ### Blank page / 404 error? Read this
 
-- `npm run dev` serves the app at **`http://localhost:3000/`** only.
-- Do **not** open `http://localhost:3000/dist/…` — that shows the raw built
+- `npm run dev` serves the app at **`http://127.0.0.1:3000/`** only.
+- Do **not** open `http://127.0.0.1:3000/dist/…` — that shows the raw built
   HTML whose `/assets/*.js` paths don't exist on the dev server → blank page
   + 404 on `assets/index-*.js`. This is exactly the "blank page" symptom.
 - Do **not** serve the folder with your own static server (Live Server,
@@ -109,7 +111,7 @@ security headers: `X-Frame-Options`, `X-Content-Type-Options`,
 ## 5. Backend (Cloudflare Worker + D1) — production API
 
 The complete, zero-dependency Worker lives in `worker/`. The mock API in
-`src/lib/mock/mockApi.js` mirrors it 1:1, so the same frontend runs on both.
+`src/lib/mock/mockApi.js` implements the main demo flows, so the same frontend runs on both.
 
 ### Endpoints implemented
 

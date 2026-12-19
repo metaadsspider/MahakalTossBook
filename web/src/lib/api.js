@@ -4,15 +4,15 @@
 // VITE_API_MODE=live -> Cloudflare Worker + D1 (production)
 // ============================================================
 
-import { mockApi } from './mock/mockApi';
+export const REF_KEY = 'tossking_ref';
 
-export const MODE = import.meta.env.VITE_API_MODE || 'mock';
+export const MODE = (import.meta.env.VITE_API_MODE || (import.meta.env.PROD ? 'live' : 'mock')).trim().toLowerCase();
 
 export const API_BASE = (import.meta.env.VITE_API_BASE || '')
   .trim()
   .replace(/\/+$/, '');
 
-const TOKEN_KEY = 'tossking_token';
+const TOKEN_KEY = MODE === 'mock' ? 'tossking_demo_token' : 'tossking_token';
 
 export const token = {
   get: () => localStorage.getItem(TOKEN_KEY),
@@ -29,10 +29,15 @@ export class ApiError extends Error {
 }
 
 export async function api(method, path, body, opts = {}) {
-  if (MODE === 'mock') {
+  if (import.meta.env.VITE_API_MODE !== 'live' && MODE === 'mock') {
+    const {mockApi} = await import('./mock/mockApi');
     const res = await mockApi(method, path, body, token.get());
 
     if (!res.body.ok) {
+      if (res.status===401 && path!=='/auth/login') {
+        token.clear();
+        window.dispatchEvent(new Event('session-ended'));
+      }
       throw new ApiError(
         res.body.error,
         res.status,
@@ -47,6 +52,9 @@ export async function api(method, path, body, opts = {}) {
     return res.body.data;
   }
 
+  if (MODE !== 'live' || !API_BASE || API_BASE.includes('YOUR-SUBDOMAIN')) {
+    throw new ApiError('Check VITE_API_MODE and VITE_API_BASE, then rebuild the web app.',0);
+  }
   const headers = {};
 
   if (body !== undefined) {
@@ -55,17 +63,23 @@ export async function api(method, path, body, opts = {}) {
 
   const t = token.get();
 
-  if (t && !opts.noAuth) {
+  if (t && !opts.noAuth && path !== '/auth/login' && path !== '/settings') {
     headers.Authorization = 'Bearer ' + t;
   }
 
-  const res = await fetch(API_BASE + '/api' + path, {
-    method,
-    headers,
-    body: body !== undefined
-      ? JSON.stringify(body)
-      : undefined
-  });
+  let res;
+  try {
+    res = await fetch(API_BASE + '/api' + path, {
+      method,
+      headers,
+      signal: AbortSignal.timeout?.(20000),
+      body: body !== undefined
+        ? JSON.stringify(body)
+        : undefined
+    });
+  } catch {
+    throw new ApiError(method==='GET'?'Cannot reach the API. Check your connection.':'No response. Check the current status before retrying.',0);
+  }
 
   let out = {};
 
@@ -75,17 +89,20 @@ export async function api(method, path, body, opts = {}) {
     /* empty body */
   }
 
-  if (!res.ok || !out.ok) {
-    if (res.status === 401) token.clear();
+  if (!res.ok || !out?.ok) {
+    if (headers.Authorization && t === token.get() && (res.status === 401 || out?.code === 'banned')) {
+      token.clear();
+      window.dispatchEvent(new Event('session-ended'));
+    }
 
     throw new ApiError(
-      out.error || 'Network error. Try again.',
+      out?.error || 'Network error. Try again.',
       res.status,
-      out.code
+      out?.code
     );
   }
 
-  if (path === '/auth/login' && out.data?.token) {
+  if (path.startsWith('/auth/') && out.data?.token && (path === '/auth/login' || token.get() === t)) {
     token.set(out.data.token);
   }
 

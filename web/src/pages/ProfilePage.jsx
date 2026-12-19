@@ -10,7 +10,7 @@ export default function ProfilePage() {
   const [modal, setModal] = useState(null); // 'pass' | 'wpass' | 'ref'
   const [ref, setRef] = useState(null);
 
-  useEffect(() => { GET('/referral/me').then(setRef).catch(() => {}); }, []);
+  useEffect(() => { GET('/referral/me').then(r=>setRef({...r,link:location.origin+'/?ref='+encodeURIComponent(r.code)})).catch(e=>toast(e.message,'err')); }, []);
 
   return (
     <AppShell>

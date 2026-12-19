@@ -12,7 +12,7 @@ export default function BetModal({ match, onClose, onDone }) {
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
   const amt = +amount || 0;
-  const win = +(amt * (1 + match.rate / 100)).toFixed(2);
+  const win = Math.round(amt * (100 + match.rate))/100;
 
   useEffect(() => { document.body.style.overflow = 'hidden'; return () => { document.body.style.overflow = ''; }; }, []);
 
@@ -20,6 +20,7 @@ export default function BetModal({ match, onClose, onDone }) {
     if (!side) return toast('Select which team will win the toss', 'err');
     if (!amt) return toast('Enter bet amount', 'err');
     if (amt < match.minBet) return toast(`Minimum bet is ${money(match.minBet)}`, 'err');
+    if (amt > match.maxBet) return toast('Maximum bet is '+money(match.maxBet),'err');
     if (amt > user.balance) return toast('Insufficient balance — deposit first', 'err');
     setBusy(true);
     try {
@@ -63,7 +64,7 @@ export default function BetModal({ match, onClose, onDone }) {
         {QUICK.map((q) => (
           <button key={q} className="qamt" onClick={() => setAmount(String(q))}>{q >= 1000 ? q / 1000 + 'K' : q}</button>
         ))}
-        <button className="qamt" onClick={() => setAmount(String(Math.floor(user.balance)))}>MAX</button>
+        <button className="qamt" onClick={() => setAmount(String(Math.min(user.balance,match.maxBet)))}>MAX</button>
       </div>
 
       {amt > 0 && (

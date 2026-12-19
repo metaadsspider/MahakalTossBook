@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { POST, GET } from '../lib/api';
-import { REF_KEY } from '../lib/mock/mockDb';
+import { POST, GET, REF_KEY } from '../lib/api';
 import { useAuth } from '../App';
 import { Logo, toast, Icons } from '../components/ui';
 import { copyText } from '../lib/format';
@@ -15,11 +14,11 @@ export default function LoginPage() {
   const [settings, setSettings] = useState(null);
   const ref = localStorage.getItem(REF_KEY) || '';
 
-  useEffect(() => { GET('/settings').then(setSettings).catch(() => {}); }, []);
+  useEffect(() => { GET('/settings').then(setSettings).catch(e => toast(e.message,'err')); }, []);
 
   const go = async (e) => {
     e.preventDefault();
-    if (!username || !password) return toast('Enter username and password', 'err');
+    if (!username.trim() || !password) return toast('Enter username and password', 'err');
     setBusy(true);
     try {
       const res = await POST('/auth/login', { username: username.trim(), password });
@@ -76,7 +75,7 @@ export default function LoginPage() {
       </div>
 
       <div className="login-note" style={{ marginTop: 18 }}>
-        <Icons.shield style={{ width: 13, height: 13, verticalAlign: -2, color: 'var(--gold)' }} /> 100% secure — brute-force protected login, encrypted sessions
+        <Icons.shield style={{ width: 13, height: 13, verticalAlign: -2, color: 'var(--gold)' }} /> Login attempts are limited. Keep your password private.
       </div>
     </div>
   );

@@ -12,6 +12,7 @@ export default {
     try {
       return await handle(request, env);
     } catch (e) {
+      console.error('Worker request failed', request.method, new URL(request.url).pathname, e.name);
       return json({ ok: false, error: 'Server error' }, 500, request, env);
     }
   }
@@ -26,12 +27,12 @@ const uid = (p) => p + '_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20);
 const now = () => Date.now();
 
 function json(body, status, request, env) {
-  const origin = (request && request.headers.get('Origin')) || (env && env.ALLOWED_ORIGIN) || '*';
-  return new Response(JSON.stringify(body), {
+  const origin = (env.ALLOWED_ORIGIN || 'https://mahakal-toss-book.vercel.app').trim().replace(/\/+$/, '');
+  return new Response(status === 204 ? null : JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': env && env.ALLOWED_ORIGIN && env.ALLOWED_ORIGIN !== '*' ? env.ALLOWED_ORIGIN : (origin || '*'),
+      'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
       'Vary': 'Origin',
@@ -68,20 +69,24 @@ async function verifyPassword(password, stored) {
 async function hmacKey(env) {
   return crypto.subtle.importKey('raw', enc.encode(env.JWT_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
+const version = u => [u.password_hash.split('$')[1], u.withdrawal_hash?.split('$')[1], u.role].join(':');
 async function signToken(user, env) {
   const head = b64url(enc.encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
-  const payload = b64url(enc.encode(JSON.stringify({ uid: user.id, exp: now() + 12 * 3600 * 1000 })));
+  const payload = b64url(enc.encode(JSON.stringify({ uid: user.id, v: version(user), exp: Math.floor(now()/1000) + 43200 })));
   const key = await hmacKey(env);
   const sig = b64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(head + '.' + payload))));
   return `${head}.${payload}.${sig}`;
 }
 async function verifyToken(tokenStr, env) {
   try {
+    if (!env.JWT_SECRET || tokenStr.split('.').length !== 3) return null;
     const [h, p, s] = tokenStr.split('.');
+    const sig = Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    if (b64url(sig) !== s) return null;
     const key = await hmacKey(env);
-    if (!(await crypto.subtle.verify('HMAC', key, enc.encode(s), enc.encode(h + '.' + p)))) return null;
+    if (!(await crypto.subtle.verify('HMAC', key, sig, enc.encode(h + '.' + p)))) return null;
     const payload = JSON.parse(atob(p.replace(/-/g, '+').replace(/_/g, '/')));
-    if (payload.exp < now()) return null;
+    if (!Number.isFinite(payload.exp) || payload.exp * 1000 <= now()) return null;
     return payload;
   } catch { return null; }
 }
@@ -105,7 +110,7 @@ function pubUser(u) {
     hasWithdrawalPassword: !!u.withdrawal_hash,
     tcAccepted: !!u.tc_accepted, banned: !!u.banned,
     referredBy: u.referred_by,
-    personalCode: 'R-' + u.username.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10),
+    personalCode: u.personal_code || 'R-' + u.username.toUpperCase().slice(0,18),
     totalDeposited: u.total_deposited, totalWithdrawn: u.total_withdrawn,
     createdAt: u.created_at, lastLoginAt: u.last_login_at
   };
@@ -116,14 +121,11 @@ async function rateLimit(request, env) {
   const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
   const limit = +(env.RATE_LIMIT_PER_MIN || 60);
   const windowStart = Math.floor(now() / 60000) * 60000;
-  const row = await env.DB.prepare('SELECT window_start, count FROM rate_limits WHERE key = ?').bind(ip).first();
-  if (row && row.window_start === windowStart) {
-    if (row.count >= limit) return false;
-    await env.DB.prepare('UPDATE rate_limits SET count = count + 1 WHERE key = ?').bind(ip).run();
-  } else {
-    await env.DB.prepare('INSERT INTO rate_limits (key, window_start, count) VALUES (?, ?, 1) ON CONFLICT(key) DO UPDATE SET window_start = ?, count = 1').bind(ip, windowStart, windowStart).run();
-  }
-  return true;
+  const row = await env.DB.prepare(`INSERT INTO rate_limits(key,window_start,count) VALUES (?,?,1)
+    ON CONFLICT(key) DO UPDATE SET window_start=excluded.window_start,
+    count=CASE WHEN window_start=excluded.window_start THEN count+1 ELSE 1 END
+    WHERE window_start<>excluded.window_start OR count<? RETURNING count`).bind(ip,windowStart,limit).first();
+  return !!row;
 }
 
 /* ---------------- auth ---------------- */
@@ -132,13 +134,13 @@ async function authUser(request, env) {
   if (!h.startsWith('Bearer ')) return null;
   const payload = await verifyToken(h.slice(7), env);
   if (!payload) return null;
-  return env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(payload.uid).first();
+  const user = await env.DB.prepare('SELECT *, (SELECT code FROM referral_codes WHERE user_id=users.id ORDER BY created_at LIMIT 1) personal_code FROM users WHERE id = ?').bind(payload.uid).first();
+  return user && payload.v === version(user) ? user : null;
 }
-function requireUser(u, roles) {
-  if (!u) return bad('Session expired. Please login again.', 401, null, null);
-  if (u.banned) return bad('Your ID is banned. Contact support on Telegram.', 403, null, null);
-  if (roles && !roles.includes(u.role)) return bad('Not allowed', 403, null, null);
-  return null;
+function requireUser(u, request, env, roles) {
+  if (!u) return json({ok:false,error:'Session expired. Please log in again.',code:'expired'},401,request,env);
+  if (u.banned) return json({ok:false,error:'Your ID is banned. Contact support.',code:'banned'},403,request,env);
+  if (roles && !roles.includes(u.role)) return json({ok:false,error:'Not allowed'},403,request,env);
 }
 
 async function audit(env, actorId, action, target, details) {
@@ -146,12 +148,22 @@ async function audit(env, actorId, action, target, details) {
     .bind(uid('a'), actorId, action, target, details || '', now()).run();
 }
 
-async function addTxn(env, userId, type, amount, balanceAfter, ref, note, status) {
-  await env.DB.prepare('INSERT INTO transactions (id, user_id, type, amount, balance_after, ref, note, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
-    .bind(uid('t'), userId, type, amount, balanceAfter, ref || null, note || '', status || 'done', now()).run();
+
+// All writes in a D1 batch commit or roll back together. A unique inserted
+// row gates subsequent writes so a failed condition never changes a balance.
+async function reserve(env, userId, amount, id, insert, type, ref, note) {
+  const table = type === 'bet' ? 'bets' : 'withdrawals';
+  const [created,,ledger] = await env.DB.batch([
+    insert,
+    env.DB.prepare(`UPDATE users SET balance=round(balance-?,2) WHERE id=? AND EXISTS(SELECT 1 FROM ${table} WHERE id=?)`).bind(amount,userId,id),
+    env.DB.prepare(`INSERT INTO transactions(id,user_id,type,amount,balance_after,ref,note,status,created_at)
+      SELECT ?,id,?,?,balance,?,?,?,? FROM users WHERE id=? AND EXISTS(SELECT 1 FROM ${table} WHERE id=?)
+      RETURNING balance_after`).bind(uid('t'),type,-amount,ref,note,type==='bet'?'done':'pending',now(),userId,id)
+  ]);
+  return created.meta.changes ? ledger.results[0].balance_after : null;
 }
 
-const validAmount = (v) => typeof v === 'number' && isFinite(v) && v > 0 && v < 10000000;
+const validAmount = (v) => typeof v === 'number' && isFinite(v) && v > 0 && v < 10000000 && v === +v.toFixed(2);
 
 /* ---------------- match view ---------------- */
 function matchView(m, poolRow, s) {
@@ -159,8 +171,8 @@ function matchView(m, poolRow, s) {
     id: m.id, title: m.title, sport: m.sport, badge: m.badge,
     teamA: { name: m.team_a, logo: m.team_a_logo, grad: m.team_a_grad },
     teamB: { name: m.team_b, logo: m.team_b_logo, grad: m.team_b_grad },
-    endTime: m.end_time, rate: m.rate, result: m.result, createdAt: m.created_at,
-    state: m.result ? 'settled' : now() > m.end_time ? 'ended' : 'open',
+    endTime: m.end_time, settledAt: m.settled_at || (m.result ? m.end_time : null), rate: m.rate, result: m.result, createdAt: m.created_at,
+    state: m.result ? 'settled' : now() >= m.end_time ? 'ended' : 'open',
     pool: poolRow ? poolRow.c : 0, volume: poolRow ? poolRow.v : 0,
     minBet: +(s.min_bet || 10), maxBet: +(s.max_bet || 50000)
   };
@@ -181,7 +193,10 @@ async function handle(request, env) {
   const seg = path.split('/').filter(Boolean);
   let body = {};
   if (method !== 'GET' && method !== 'DELETE') {
-    try { body = await request.json(); } catch { body = {}; }
+    if (request.body) {
+      try { body = JSON.parse((await request.text()) || '{}'); } catch { body = null; }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return bad('Invalid request body', null, request, env);
+    }
   }
   const query = Object.fromEntries(url.searchParams);
   const me = await authUser(request, env);
@@ -190,15 +205,17 @@ async function handle(request, env) {
   if (path === '/setup' && method === 'POST') {
     const any = await env.DB.prepare('SELECT COUNT(*) c FROM users').first();
     if (any.c > 0) return bad('Setup already completed', null, request, env);
-    const username = String(body.username || env.OWNER_USERNAME || 'owner').toLowerCase();
-    const password = String(body.password || env.OWNER_PASSWORD || 'owner123');
+    const username = String(env.OWNER_USERNAME || 'owner').trim().toLowerCase();
+    const password = String(env.OWNER_PASSWORD || '');
+    if (!env.JWT_SECRET || !password) return bad('Configure Worker secrets before setup', null, request, env);
     if (!/^[a-z0-9_]{3,20}$/.test(username) || password.length < 6) return bad('Invalid username or password (min 6 chars)', null, request, env);
     const hash = await hashPassword(password);
     const id = uid('u');
-    await env.DB.batch([
-      env.DB.prepare('INSERT INTO users (id, username, password_hash, role, must_change_password, created_at) VALUES (?,?,?,?,1,?)').bind(id, username, hash, 'owner', now()),
-      env.DB.prepare("INSERT INTO referral_codes (code, label, user_id, created_at) VALUES (?,?,?,?)").bind('R-' + username.toUpperCase(), username + ' personal link', id, now())
+    const [created] = await env.DB.batch([
+      env.DB.prepare('INSERT INTO users (id, username, password_hash, role, must_change_password, created_at) SELECT ?,?,?,?,1,? WHERE NOT EXISTS(SELECT 1 FROM users)').bind(id,username,hash,'owner',now()),
+      env.DB.prepare('INSERT INTO referral_codes(code,label,user_id,created_at) SELECT ?,?,id,? FROM users WHERE id=?').bind('R-'+username.toUpperCase().slice(0,18),username+' personal link',now(),id)
     ]);
+    if (!created.meta.changes) return bad('Setup already completed',null,request,env);
     return ok({ created: true, username }, request, env);
   }
 
@@ -215,10 +232,11 @@ async function handle(request, env) {
 
   /* ============ AUTH ============ */
   if (path === '/auth/login' && method === 'POST') {
-    const username = String(body.username || '').toLowerCase();
+    const username = String(body.username || '').trim().toLowerCase();
     const password = String(body.password || '');
     if (!username || !password) return bad('Enter username and password', null, request, env);
-    const u = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
+    if (!env.JWT_SECRET) return json({ok:false,error:'Missing Worker JWT_SECRET'},503,request,env);
+    const u = await env.DB.prepare('SELECT *, (SELECT code FROM referral_codes WHERE user_id=users.id ORDER BY created_at LIMIT 1) personal_code FROM users WHERE username = ?').bind(username).first();
 
     // brute force lockout (layer 2)
     const lockout = u && u.locked_until > now();
@@ -233,13 +251,16 @@ async function handle(request, env) {
       .bind(username, request.headers.get('CF-Connecting-IP') || 'unknown', good ? 1 : 0, now()).run();
 
     if (!good) {
-      const fails = u.failed_count + 1;
-      if (fails >= +(env.MAX_LOGIN_FAILS || 5)) {
-        await env.DB.prepare('UPDATE users SET failed_count = 0, locked_until = ? WHERE id = ?').bind(now() + (+env.LOCK_MINUTES || 15) * 60000, u.id).run();
-        return json({ ok: false, error: 'Too many failed attempts. ID locked for 15 min.' }, 401, request, env);
-      }
-      await env.DB.prepare('UPDATE users SET failed_count = ? WHERE id = ?').bind(fails, u.id).run();
-      return json({ ok: false, error: `Invalid username or password. ${+(env.MAX_LOGIN_FAILS || 5) - fails} attempt(s) left before 15-min lock.` }, 401, request, env);
+      const max = +env.MAX_LOGIN_FAILS || 5;
+      const mins = +env.LOCK_MINUTES || 15;
+      const failure = await env.DB.prepare(`UPDATE users SET
+        locked_until=CASE WHEN failed_count+1>=? THEN ? ELSE 0 END,
+        failed_count=CASE WHEN failed_count+1>=? THEN 0 ELSE failed_count+1 END
+        WHERE id=? AND locked_until<=? RETURNING failed_count,locked_until`)
+        .bind(max,now()+mins*60000,max,u.id,now()).first();
+      const error = !failure || failure.locked_until ? `Too many failed attempts. ID locked for ${mins} min.` :
+        `Invalid username or password. ${max-failure.failed_count} attempt(s) left before lock.`;
+      return json({ok:false,error},401,request,env);
     }
     if (u.banned) return json({ ok: false, error: 'Your ID is banned. Contact support on Telegram.', code: 'banned' }, 403, request, env);
     await env.DB.prepare('UPDATE users SET failed_count = 0, locked_until = 0, last_login_at = ? WHERE id = ?').bind(now(), u.id).run();
@@ -247,7 +268,7 @@ async function handle(request, env) {
   }
 
   /* ============ AUTHED (user) ============ */
-  const guard = requireUser(me);
+  const guard = requireUser(me, request, env);
   if (guard) return guard;
 
   if (path === '/me' && method === 'GET') return ok(pubUser(me), request, env);
@@ -263,9 +284,11 @@ async function handle(request, env) {
     if (np.length < 6) return bad('New password must be at least 6 characters', null, request, env);
     if (np === body.oldPassword) return bad('New password must be different from the old one', null, request, env);
     if (np !== body.confirmPassword) return bad('New passwords do not match', null, request, env);
+    if (me.withdrawal_hash && await verifyPassword(np, me.withdrawal_hash)) return bad('Choose a different password from your withdrawal password', null, request, env);
     const hash = await hashPassword(np);
-    await env.DB.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').bind(hash, me.id).run();
-    return ok({ changed: true }, request, env);
+    const change = await env.DB.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ? AND password_hash=?').bind(hash, me.id, me.password_hash).run();
+    if (!change.meta.changes) return requireUser(null,request,env);
+    return ok({ changed: true, token: await signToken({ ...me, password_hash: hash }, env) }, request, env);
   }
 
   if (path === '/auth/set-withdrawal-password' && method === 'POST') {
@@ -274,8 +297,9 @@ async function handle(request, env) {
     if (p.length < 4) return bad('Withdrawal password must be at least 4 characters', null, request, env);
     if (await verifyPassword(p, me.password_hash)) return bad('Withdrawal password must be different from login password', null, request, env);
     const hash = await hashPassword(p);
-    await env.DB.prepare('UPDATE users SET withdrawal_hash = ? WHERE id = ?').bind(hash, me.id).run();
-    return ok({ set: true }, request, env);
+    const change = await env.DB.prepare('UPDATE users SET withdrawal_hash = ? WHERE id = ? AND password_hash=? AND withdrawal_hash IS ?').bind(hash,me.id,me.password_hash,me.withdrawal_hash).run();
+    if (!change.meta.changes) return requireUser(null,request,env);
+    return ok({ set: true, token: await signToken({ ...me, withdrawal_hash: hash }, env) }, request, env);
   }
 
   if (path === '/auth/change-withdrawal-password' && method === 'POST') {
@@ -286,19 +310,21 @@ async function handle(request, env) {
     if (np === body.oldPassword) return bad('New withdrawal password must be different', null, request, env);
     if (await verifyPassword(np, me.password_hash)) return bad('Withdrawal password must be different from login password', null, request, env);
     const hash = await hashPassword(np);
-    await env.DB.prepare('UPDATE users SET withdrawal_hash = ? WHERE id = ?').bind(hash, me.id).run();
-    return ok({ changed: true }, request, env);
+    const change = await env.DB.prepare('UPDATE users SET withdrawal_hash = ? WHERE id = ? AND password_hash=? AND withdrawal_hash IS ?').bind(hash,me.id,me.password_hash,me.withdrawal_hash).run();
+    if (!change.meta.changes) return requireUser(null,request,env);
+    return ok({ changed: true, token: await signToken({ ...me, withdrawal_hash: hash }, env) }, request, env);
   }
 
   /* ----- matches & bets ----- */
+  if (me.must_change_password || !me.withdrawal_hash || !me.tc_accepted) {
+    return json({ok:false, error:'Complete account setup first', code:'onboarding'},403,request,env);
+  }
+
   if (path === '/matches' && method === 'GET') {
     const s = await getSettings(env);
-    const rows = await env.DB.prepare('SELECT * FROM matches WHERE visible = 1 ORDER BY end_time ASC').all();
-    const out = [];
-    for (const m of rows.results) {
-      const pool = await env.DB.prepare('SELECT COUNT(*) c, COALESCE(SUM(amount),0) v FROM bets WHERE match_id = ?').bind(m.id).first();
-      out.push(matchView(m, pool, s));
-    }
+    const rows = await env.DB.prepare(`SELECT m.*,max(b.settled_at) settled_at,count(b.id) c,coalesce(sum(b.amount),0) v FROM matches m
+          LEFT JOIN bets b ON b.match_id=m.id WHERE m.visible=1 GROUP BY m.id ORDER BY m.end_time ASC`).all();
+    const out = rows.results.map(m=>matchView(m,m,s));
     return ok(out, request, env);
   }
 
@@ -320,25 +346,24 @@ async function handle(request, env) {
     if (body.side !== 'A' && body.side !== 'B') return bad('Choose a team', null, request, env);
     if (!validAmount(amount) || amount < +s.min_bet) return bad(`Minimum bet is ${s.min_bet}`, null, request, env);
     if (amount > +s.max_bet) return bad(`Maximum bet is ${s.max_bet}`, null, request, env);
+    if (!body.matchId) return bad('Choose a match', null, request, env);
     const m = await env.DB.prepare('SELECT * FROM matches WHERE id = ? AND visible = 1').bind(body.matchId).first();
     if (!m) return bad('Match not found', null, request, env);
-    if (m.result || now() > m.end_time) return bad('Betting closed for this match (toss time reached)', null, request, env);
+    if (m.result || now() >= m.end_time) return bad('Betting closed for this match (toss time reached)', null, request, env);
 
-    // atomic conditional deduction: balance checked inside UPDATE
-    const ded = await env.DB.prepare('UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ?').bind(amount, me.id, amount).run();
-    if (!ded.meta.changes) return bad('Insufficient balance. Deposit first.', null, request, env);
     const betId = uid('b');
-    const fresh = await env.DB.prepare('SELECT balance FROM users WHERE id = ?').bind(me.id).first();
-    await env.DB.batch([
-      env.DB.prepare('INSERT INTO bets (id, user_id, match_id, side, amount, rate, status, created_at) VALUES (?,?,?,?,?,?,"pending",?)').bind(betId, me.id, m.id, body.side, amount, m.rate, now()),
-      env.DB.prepare('INSERT INTO transactions (id, user_id, type, amount, balance_after, ref, note, status, created_at) VALUES (?,?,"bet",?,?,?,?,"done",?)')
-        .bind(uid('t'), me.id, -amount, fresh.balance, m.title, `${body.side === 'A' ? m.team_a : m.team_b} (toss)`, now())
-    ]);
-    return ok({ bet: { id: betId }, balance: fresh.balance, potentialWin: +(amount * (1 + m.rate / 100)).toFixed(2) }, request, env);
+    const insert = env.DB.prepare(`INSERT INTO bets(id,user_id,match_id,side,amount,rate,created_at)
+      SELECT ?,u.id,m.id,?,?,m.rate,? FROM users u,matches m
+      WHERE u.id=? AND u.balance>=? AND m.id=? AND m.visible=1 AND m.result IS NULL
+        AND m.end_time > (julianday('now')-2440587.5)*86400000`)
+      .bind(betId,body.side,amount,now(),me.id,amount,m.id);
+    const balance = await reserve(env,me.id,amount,betId,insert,'bet',m.title,`${body.side==='A'?m.team_a:m.team_b} (toss)`);
+    if (balance === null) return bad('Insufficient balance or betting closed',null,request,env);
+    return ok({bet:{id:betId},balance,potentialWin:Math.round(amount*(100+m.rate))/100},request,env);
   }
 
   if (path === '/passbook' && method === 'GET') {
-    const rows = await env.DB.prepare('SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 300').bind(me.id).all();
+    const rows = await env.DB.prepare('SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC,rowid DESC LIMIT 300').bind(me.id).all();
     return ok(rows.results.map((t) => ({
       id: t.id, type: t.type, amount: t.amount, balanceAfter: t.balance_after,
       ref: t.ref, note: t.note, status: t.status, createdAt: t.created_at
@@ -374,36 +399,34 @@ async function handle(request, env) {
     if (!(await verifyPassword(String(body.withdrawalPassword || ''), me.withdrawal_hash))) return bad('Wrong withdrawal password', null, request, env);
     const amount = +body.amount;
     if (!validAmount(amount) || amount < +s.min_withdraw) return bad(`Minimum withdrawal is ${s.min_withdraw}`, null, request, env);
-    const ded = await env.DB.prepare('UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ?').bind(amount, me.id, amount).run();
-    if (!ded.meta.changes) return bad('Insufficient balance', null, request, env);
     const id = uid('w');
-    const fresh = await env.DB.prepare('SELECT balance FROM users WHERE id = ?').bind(me.id).first();
-    await env.DB.batch([
-      env.DB.prepare('INSERT INTO withdrawals (id, user_id, amount, note, status, created_at) VALUES (?,?,?,?,"pending",?)')
-        .bind(id, me.id, amount, String(body.note || '').trim().slice(0, 120), now()),
-      env.DB.prepare('INSERT INTO transactions (id, user_id, type, amount, balance_after, ref, note, status, created_at) VALUES (?,?,"withdraw",?,?,NULL,?,"pending",?)')
-        .bind(uid('t'), me.id, -amount, fresh.balance, 'Withdrawal requested (send details on Telegram)', now())
-    ]);
+    const insert = env.DB.prepare(`INSERT INTO withdrawals(id,user_id,amount,note,created_at)
+      SELECT ?,id,?,?,? FROM users WHERE id=? AND balance>=? AND withdrawal_hash=?
+      AND NOT EXISTS(SELECT 1 FROM withdrawals WHERE user_id=? AND status='pending')`)
+      .bind(id,amount,String(body.note||'').trim().slice(0,120),now(),me.id,amount,me.withdrawal_hash,me.id);
+    const balance = await reserve(env,me.id,amount,id,insert,'withdraw',id,'Withdrawal requested');
+    if (balance === null) return bad('Insufficient balance or withdrawal already pending',null,request,env);
     return ok({ request: { id, amount }, telegram: s.telegram_withdraw_url }, request, env);
   }
 
   /* ----- my referral ----- */
   if (path === '/referral/me' && method === 'GET') {
-    const code = 'R-' + me.username.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+    const existing = await env.DB.prepare('SELECT code FROM referral_codes WHERE user_id=? ORDER BY created_at LIMIT 1').bind(me.id).first();
+    const code = existing?.code || 'R-' + me.id.slice(2,18).toUpperCase();
     await env.DB.prepare('INSERT OR IGNORE INTO referral_codes (code, label, user_id, created_at) VALUES (?,?,?,?)')
       .bind(code, me.username + ' personal link', me.id, now()).run();
-    const stats = await referralStats(env, code);
-    return ok({ code, link: (env.SITE_BASE_URL || 'https://yourdomain.com') + '/?ref=' + code, stats }, request, env);
+    const stats = (await referralRows(env,code))[0];
+    return ok({ code, link: (env.SITE_BASE_URL || env.ALLOWED_ORIGIN || 'https://mahakal-toss-book.vercel.app').replace(/\/+$/, '') + '/?ref=' + code, stats }, request, env);
   }
 
   /* ============ ADMIN / OWNER PANEL ============ */
   if (seg[0] === 'admin') {
-    const g = requireUser(me, ['admin', 'owner']);
+    const g = requireUser(me, request, env, ['admin', 'owner']);
     if (g) return g;
 
     if (seg[1] === 'stats' && method === 'GET') {
       const dayAgo = now() - 86400000;
-      const q = async (sql, ...b) => (await env.DB.prepare(sql).bind(...b).first());
+      const q = (sql, ...b) => b.length ? env.DB.prepare(sql).bind(...b).first() : env.DB.prepare(sql).first();
       return ok({
         totalUsers: (await q('SELECT COUNT(*) c FROM users WHERE role = ?', 'user')).c,
         totalBalance: (await q("SELECT COALESCE(SUM(balance),0) s FROM users WHERE role = 'user'")).s,
@@ -421,12 +444,9 @@ async function handle(request, env) {
     if (seg[1] === 'matches') {
       const s = await getSettings(env, ['min_bet', 'max_bet']);
       if (method === 'GET') {
-        const rows = await env.DB.prepare('SELECT * FROM matches ORDER BY created_at DESC').all();
-        const out = [];
-        for (const m of rows.results) {
-          const pool = await env.DB.prepare('SELECT COUNT(*) c, COALESCE(SUM(amount),0) v FROM bets WHERE match_id = ?').bind(m.id).first();
-          out.push(matchView(m, pool, s));
-        }
+        const rows = await env.DB.prepare(`SELECT m.*,max(b.settled_at) settled_at,count(b.id) c,coalesce(sum(b.amount),0) v FROM matches m
+          LEFT JOIN bets b ON b.match_id=m.id WHERE m.visible=1 GROUP BY m.id ORDER BY m.created_at DESC`).all();
+        const out = rows.results.map(m=>matchView(m,m,s));
         return ok(out, request, env);
       }
       if (method === 'POST' && !seg[2]) {
@@ -435,8 +455,10 @@ async function handle(request, env) {
         const teamB = String(body.teamB || '').trim().toUpperCase().slice(0, 40);
         const end = +new Date(body.endTime).getTime();
         if (!title || !teamA || !teamB || !end) return bad('Fill title, both teams and end time', null, request, env);
-        if (end < now()) return bad('End time must be in the future', null, request, env);
-        const rate = Math.min(200, Math.max(50, +body.rate || 95));
+        if (end <= now()) return bad('End time must be in the future', null, request, env);
+        const rate = Number(body.rate ?? 95);
+        if (!validAmount(rate) || rate < 50 || rate > 200) return bad('Rate must be between 50 and 200',null,request,env);
+        if (teamA === teamB) return bad('Choose different teams',null,request,env);
         const id = uid('m');
         await env.DB.prepare(
           'INSERT INTO matches (id, title, sport, badge, team_a, team_a_logo, team_a_grad, team_b, team_b_logo, team_b_grad, end_time, rate, visible, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)'
@@ -445,9 +467,8 @@ async function handle(request, env) {
         return ok({ id }, request, env);
       }
       if (method === 'DELETE' && seg[2]) {
-        const pending = await env.DB.prepare("SELECT COUNT(*) c FROM bets WHERE match_id = ? AND status = 'pending'").bind(seg[2]).first();
-        if (pending.c > 0) return bad('Match has pending bets. Set the result instead.', null, request, env);
-        await env.DB.prepare('UPDATE matches SET visible = 0 WHERE id = ?').bind(seg[2]).run();
+        const hidden = await env.DB.prepare("UPDATE matches SET visible=0 WHERE id=? AND visible=1 AND NOT EXISTS(SELECT 1 FROM bets WHERE match_id=? AND status='pending')").bind(seg[2],seg[2]).run();
+        if (!hidden.meta.changes) return bad('Match unavailable or has pending bets',null,request,env);
         await audit(env, me.id, 'match.hide', seg[2], '');
         return ok({ hidden: true }, request, env);
       }
@@ -456,8 +477,8 @@ async function handle(request, env) {
         if (!m) return bad('Match not found', null, request, env);
         if (m.result) return bad('Result already set', null, request, env);
         if (body.winner !== 'A' && body.winner !== 'B') return bad('Pick the toss winner', null, request, env);
-        const res = await settleMatch(env, m, body.winner);
-        await audit(env, me.id, 'match.result', m.title, `winner=${body.winner} paid=${res.payout}`);
+        const res = await settleMatch(env,m,body.winner,me.id);
+        if (!res) return bad('Result already set',null,request,env);
         return ok({ settled: true, ...res }, request, env);
       }
     }
@@ -478,76 +499,70 @@ async function handle(request, env) {
         const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(req.user_id).first();
         if (!u) return bad('User missing', null, request, env);
 
-        if (seg[3] === 'approve') {
-          if (table === 'deposits') {
-            const fresh = await env.DB.prepare('UPDATE users SET balance = balance + ?, total_deposited = total_deposited + ? WHERE id = ? RETURNING balance').bind(req.amount, req.amount, u.id).first();
-            await env.DB.batch([
-              env.DB.prepare("UPDATE deposits SET status = 'approved', processed_by = ?, processed_at = ? WHERE id = ?").bind(me.username, now(), req.id),
-              env.DB.prepare('INSERT INTO transactions (id, user_id, type, amount, balance_after, ref, note, status, created_at) VALUES (?,?,"deposit",?,?,NULL,?,"done",?)')
-                .bind(uid('t'), u.id, req.amount, fresh.balance, 'Deposit verified (Telegram)', now())
-            ]);
-          } else {
-            await env.DB.batch([
-              env.DB.prepare("UPDATE withdrawals SET status = 'approved', processed_by = ?, processed_at = ? WHERE id = ?").bind(me.username, now(), req.id),
-              env.DB.prepare('UPDATE users SET total_withdrawn = total_withdrawn + ? WHERE id = ?').bind(req.amount, u.id),
-              env.DB.prepare("UPDATE transactions SET status = 'done', note = 'Withdrawal paid' WHERE user_id = ? AND type = 'withdraw' AND status = 'pending'").bind(u.id)
-            ]);
-          }
-          await audit(env, me.id, `${table.slice(0, -1)}.approve`, u.username, String(req.amount));
-          return ok({ approved: true }, request, env);
+        if (!['approve','reject'].includes(seg[3])) return bad('Invalid action',null,request,env);
+        const approve = seg[3]==='approve';
+        const deposit = table==='deposits';
+        const marker = uid('a');
+        const gate = 'EXISTS(SELECT 1 FROM audit_log WHERE id=?)';
+        const status = approve?'approved':'rejected';
+        const batch = [
+          env.DB.prepare(`INSERT INTO audit_log(id,actor_id,action,target,details,created_at)
+            SELECT ?,?,?,?,?,? FROM ${table} WHERE id=? AND status='pending'`)
+            .bind(marker,me.id,table.slice(0,-1)+'.'+seg[3],u.username,req.id+' '+req.amount,now(),req.id),
+          env.DB.prepare(`UPDATE ${table} SET status=?,processed_by=?,processed_at=?,reason=? WHERE id=? AND ${gate}`)
+            .bind(status,me.username,now(),approve?'':String(body.reason||'Rejected').slice(0,120),req.id,marker)
+        ];
+        if (deposit === approve) {
+          batch.push(
+            env.DB.prepare(`UPDATE users SET balance=round(balance+?,2),total_deposited=round(total_deposited+?,2) WHERE id=? AND ${gate}`)
+              .bind(req.amount,deposit?req.amount:0,u.id,marker),
+            env.DB.prepare(`INSERT INTO transactions(id,user_id,type,amount,balance_after,ref,note,created_at)
+              SELECT ?,id,?,?,balance,?,?,? FROM users WHERE id=? AND ${gate}`)
+              .bind(uid('t'),deposit?'deposit':'refund',req.amount,req.id,deposit?'Deposit verified':'Withdrawal refunded',now(),u.id,marker)
+          );
         }
-        if (seg[3] === 'reject') {
-          const reason = String(body.reason || 'Rejected').slice(0, 120);
-          if (table === 'deposits') {
-            await env.DB.prepare("UPDATE deposits SET status = 'rejected', processed_by = ?, processed_at = ?, reason = ? WHERE id = ?").bind(me.username, now(), reason, req.id).run();
-          } else {
-            const fresh = await env.DB.prepare('UPDATE users SET balance = balance + ? WHERE id = ? RETURNING balance').bind(req.amount, u.id).first();
-            await env.DB.batch([
-              env.DB.prepare("UPDATE withdrawals SET status = 'rejected', processed_by = ?, processed_at = ?, reason = ? WHERE id = ?").bind(me.username, now(), reason, req.id),
-              env.DB.prepare('INSERT INTO transactions (id, user_id, type, amount, balance_after, ref, note, status, created_at) VALUES (?,?,"refund",?,?,NULL,?,"done",?)')
-                .bind(uid('t'), u.id, req.amount, fresh.balance, 'Withdrawal rejected - amount refunded', now()),
-              env.DB.prepare("UPDATE transactions SET status = 'rejected', note = 'Withdrawal rejected' WHERE user_id = ? AND type = 'withdraw' AND status = 'pending'").bind(u.id)
-            ]);
-          }
-          await audit(env, me.id, `${table.slice(0, -1)}.reject`, u.username, String(req.amount));
-          return ok({ rejected: true }, request, env);
+        if (!deposit) {
+          if (approve) batch.push(env.DB.prepare(`UPDATE users SET total_withdrawn=round(total_withdrawn+?,2) WHERE id=? AND ${gate}`).bind(req.amount,u.id,marker));
+          batch.push(env.DB.prepare(`UPDATE transactions SET status=?, note=? WHERE id=(
+            SELECT id FROM transactions WHERE user_id=? AND type='withdraw' AND status='pending'
+            AND (ref=? OR (ref IS NULL AND amount=?)) ORDER BY ref IS NULL,created_at LIMIT 1) AND ${gate}`)
+            .bind(approve?'done':'rejected',approve?'Withdrawal paid':'Withdrawal rejected',u.id,req.id,-req.amount,marker));
         }
+        const [claimed] = await env.DB.batch(batch);
+        if (!claimed.meta.changes) return bad('Request not pending',null,request,env);
+        return ok({[status]:true},request,env);
       }
     }
 
     if (seg[1] === 'users' && method === 'GET') {
       const rows = await env.DB.prepare(
-        `SELECT * FROM users WHERE role != 'owner' ${query.q ? 'AND username LIKE ?' : ''} ORDER BY balance DESC LIMIT 500`
-      ).bind(...(query.q ? ['%' + query.q.toLowerCase() + '%'] : [])).all();
+        `SELECT *, (SELECT code FROM referral_codes WHERE user_id=users.id ORDER BY created_at LIMIT 1) personal_code FROM users WHERE role != 'owner' AND (role='user' OR ?='owner') ${query.role==='admin'? "AND role='admin'" : query.role==='user'?"AND role='user'":''} ${query.q ? 'AND username LIKE ?' : ''} ORDER BY balance DESC LIMIT 500`
+      ).bind(me.role, ...(query.q ? ['%' + query.q.toLowerCase() + '%'] : [])).all();
       return ok(rows.results.map(pubUser), request, env);
     }
     if (seg[1] === 'users' && seg[2] && method === 'PATCH') {
       const code = body.referredBy ? String(body.referredBy).toUpperCase().slice(0, 20) : null;
       if (code) {
-        const exists = await env.DB.prepare('SELECT code FROM referral_codes WHERE code = ?').bind(code).first();
+        const exists = await env.DB.prepare('SELECT code FROM referral_codes WHERE code = ? AND (user_id IS NULL OR user_id<>?)').bind(code,seg[2]).first();
         if (!exists) return bad('Unknown referral code', null, request, env);
       }
-      await env.DB.prepare('UPDATE users SET referred_by = ? WHERE id = ? AND role = ?').bind(code, seg[2], 'user').run();
+      if (me.role !== 'owner') return json({ok:false,error:'Only the owner can edit referrals'},403,request,env);
+      const updated = await env.DB.prepare('UPDATE users SET referred_by = ? WHERE id = ? AND role = ?').bind(code, seg[2], 'user').run();
+      if (!updated.meta.changes) return bad('Player not found',null,request,env);
       return ok({ updated: true }, request, env);
     }
-    if (seg[1] === 'users' && seg[2] && seg[3] === 'ban' && method === 'POST') {
-      await env.DB.prepare("UPDATE users SET banned = 1 WHERE id = ? AND role != 'owner'").bind(seg[2]).run();
-      await audit(env, me.id, 'user.ban', seg[2], String(body.reason || 'rule violation').slice(0, 120));
-      return ok({ banned: true }, request, env);
-    }
-    if (seg[1] === 'users' && seg[2] && seg[3] === 'unban' && method === 'POST') {
-      await env.DB.prepare('UPDATE users SET banned = 0 WHERE id = ?').bind(seg[2]).run();
-      await audit(env, me.id, 'user.unban', seg[2], '');
-      return ok({ banned: false }, request, env);
+    if (seg[1] === 'users' && seg[2] && ['ban','unban'].includes(seg[3]) && method === 'POST') {
+      const banned = seg[3] === 'ban';
+      const update = await env.DB.prepare("UPDATE users SET banned = ? WHERE id = ? AND (role='user' OR (role='admin' AND ?='owner'))")
+        .bind(+banned,seg[2],me.role).run();
+      if (!update.meta.changes) return bad('Cannot change this account',null,request,env);
+      await audit(env,me.id,'user.'+seg[3],seg[2],String(body.reason || '').slice(0,120));
+      return ok(banned ? {banned:true} : {unbanned:true},request,env);
     }
 
     if (seg[1] === 'referrals') {
       if (method === 'GET') {
-        const codes = await env.DB.prepare('SELECT * FROM referral_codes ORDER BY created_at DESC').all();
-        const out = [];
-        for (const c of codes.results) out.push({ code: c.code, label: c.label, userId: c.user_id, createdAt: c.created_at, ...(await referralStats(env, c.code)) });
-        out.sort((a, b) => b.deposits - a.deposits);
-        return ok(out, request, env);
+        return ok(await referralRows(env),request,env);
       }
       if (method === 'POST') {
         const label = String(body.label || '').trim().slice(0, 60);
@@ -566,6 +581,12 @@ async function handle(request, env) {
       if (method === 'GET') return ok(await getSettings(env), request, env);
       if (method === 'PUT') {
         if (me.role !== 'owner') return json({ ok: false, error: 'Only the owner can edit settings' }, 403, request, env);
+        const limits = {...await getSettings(env), ...body};
+        if (NUM_SETTINGS.some(k => !validAmount(+limits[k]) || +limits[k] < 1 || +limits[k] > 1000000) || +limits.min_bet > +limits.max_bet)
+          return bad('Invalid limits. Minimum bet must not exceed maximum.', null, request, env);
+        for (const k of TEXT_SETTINGS.filter(k => k.endsWith('_url'))) {
+          if (body[k] && !/^https:\/\/[^/\s]+/i.test(body[k])) return bad('Use HTTPS links', null, request, env);
+        }
         const stmts = [];
         for (const k of TEXT_SETTINGS) {
           if (body[k] !== undefined) stmts.push(env.DB.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, String(body[k]).slice(0, 300)));
@@ -596,11 +617,11 @@ async function handle(request, env) {
 
   /* ============ OWNER ONLY ============ */
   if (seg[0] === 'owner') {
-    const g = requireUser(me, ['owner']);
+    const g = requireUser(me, request, env, ['owner']);
     if (g) return g;
 
     if (seg[1] === 'overview' && method === 'GET') {
-      const q = async (sql, ...b) => (await env.DB.prepare(sql).bind(...b).first());
+      const q = (sql, ...b) => b.length ? env.DB.prepare(sql).bind(...b).first() : env.DB.prepare(sql).first();
       return ok({
         totalUsers: (await q("SELECT COUNT(*) c FROM users WHERE role = 'user'")).c,
         admins: (await q("SELECT COUNT(*) c FROM users WHERE role = 'admin'")).c,
@@ -608,20 +629,22 @@ async function handle(request, env) {
         totalDeposits: (await q("SELECT COALESCE(SUM(amount),0) s FROM deposits WHERE status = 'approved'")).s,
         totalWithdrawals: (await q("SELECT COALESCE(SUM(amount),0) s FROM withdrawals WHERE status = 'approved'")).s,
         betVolume: (await q('SELECT COALESCE(SUM(amount),0) s FROM bets')).s,
+        housePL: (await q("SELECT ROUND(COALESCE((SELECT SUM(amount) FROM bets),0)-COALESCE(SUM(amount),0),2) s FROM transactions WHERE type='bet_win'")).s,
         payouts: (await q("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE type = 'bet_win'")).s
       }, request, env);
     }
 
     if (seg[1] === 'users' && method === 'POST' && !seg[2]) {
-      const username = String(body.username || '').toLowerCase();
+      const username = String(body.username || '').trim().toLowerCase();
       if (!/^[a-z0-9_]{3,20}$/.test(username)) return bad('Username: 3-20 chars, letters/numbers/_ only', null, request, env);
       const exists = await env.DB.prepare('SELECT id FROM users WHERE username = ?').bind(username).first();
       if (exists) return bad('Username already taken', null, request, env);
       const role = body.role === 'admin' ? 'admin' : 'user';
       let temp = String(body.tempPassword || '');
       if (temp && temp.length < 6) return bad('Temp password must be at least 6 characters', null, request, env);
-      if (!temp) temp = 'T' + crypto.getRandomValues(new Uint8Array(4)).reduce((s, b) => s + b.toString(36), '').toUpperCase().slice(0, 6);
-      const balance = Math.max(0, Math.min(1000000, +body.balance || 0));
+      if (!temp) temp = b64url(crypto.getRandomValues(new Uint8Array(12)));
+      const balance = Number(body.balance ?? 0);
+      if (balance !== 0 && (!validAmount(balance) || balance > 1000000)) return bad('Invalid opening balance', null, request, env);
       let referredBy = null;
       if (body.referredBy) {
         const code = String(body.referredBy).toUpperCase().slice(0, 20);
@@ -631,7 +654,8 @@ async function handle(request, env) {
       }
       const hash = await hashPassword(temp);
       const id = uid('u');
-      const code = 'R-' + username.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+      let code = 'R-' + username.toUpperCase().slice(0,18);
+      if (await env.DB.prepare('SELECT 1 FROM referral_codes WHERE code=?').bind(code).first()) code = 'R-' + id.slice(2,18).toUpperCase();
       const stmts = [
         env.DB.prepare('INSERT INTO users (id, username, password_hash, role, balance, must_change_password, referred_by, created_at) VALUES (?,?,?,?,?,1,?,?)')
           .bind(id, username, hash, role, balance, referredBy, now()),
@@ -644,7 +668,7 @@ async function handle(request, env) {
       return ok({ user: { id: id, username, balance, role }, tempPassword: temp, personalCode: code }, request, env);
     }
 
-    if (seg[1] === 'users' && seg[2]) {
+    if (seg[1] === 'users' && seg[2] && method === 'POST') {
       const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(seg[2]).first();
       if (!u) return bad('User not found', null, request, env);
       if (u.role === 'owner') return bad('Not allowed on owner account', null, request, env);
@@ -652,20 +676,20 @@ async function handle(request, env) {
       if (seg[3] === 'credit' || seg[3] === 'debit') {
         const amount = +body.amount;
         if (!validAmount(amount)) return bad('Enter a valid amount', null, request, env);
-        let fresh;
-        if (seg[3] === 'credit') {
-          fresh = await env.DB.prepare('UPDATE users SET balance = balance + ? WHERE id = ? RETURNING balance').bind(amount, u.id).first();
-          await addTxn(env, u.id, 'adjustment', amount, fresh.balance, null, String(body.note || 'Coins credited by owner').slice(0, 120));
-        } else {
-          fresh = await env.DB.prepare('UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ? RETURNING balance').bind(amount, u.id, amount).first();
-          if (!fresh) return bad('User balance too low', null, request, env);
-          await addTxn(env, u.id, 'adjustment', -amount, fresh.balance, null, String(body.note || 'Coins debited by owner').slice(0, 120));
-        }
-        await audit(env, me.id, 'user.' + seg[3], u.username, String(amount));
-        return ok({ balance: fresh.balance }, request, env);
+        const delta = seg[3]==='credit'?amount:-amount;
+        const id = uid('t');
+        const [ledger] = await env.DB.batch([
+          env.DB.prepare(`INSERT INTO transactions(id,user_id,type,amount,balance_after,note,created_at)
+            SELECT ?,id,'adjustment',?,round(balance+?,2),?,? FROM users WHERE id=? AND balance>=? RETURNING balance_after`)
+            .bind(id,delta,delta,String(body.note||'Owner '+seg[3]).slice(0,120),now(),u.id,-delta),
+          env.DB.prepare('UPDATE users SET balance=round(balance+?,2) WHERE id=? AND EXISTS(SELECT 1 FROM transactions WHERE id=?)').bind(delta,u.id,id),
+          env.DB.prepare('INSERT INTO audit_log SELECT ?,?,?,?,?,? FROM transactions WHERE id=?').bind(uid('a'),me.id,'user.'+seg[3],u.username,String(amount),now(),id)
+        ]);
+        if (!ledger.results.length) return bad('User balance too low',null,request,env);
+        return ok({balance:ledger.results[0].balance_after},request,env);
       }
       if (seg[3] === 'reset-password') {
-        const temp = 'T' + crypto.getRandomValues(new Uint8Array(4)).reduce((s, b) => s + b.toString(36), '').toUpperCase().slice(0, 6);
+        const temp = b64url(crypto.getRandomValues(new Uint8Array(12)));
         const hash = await hashPassword(temp);
         await env.DB.prepare('UPDATE users SET password_hash = ?, must_change_password = 1, locked_until = 0, failed_count = 0 WHERE id = ?').bind(hash, u.id).run();
         await audit(env, me.id, 'user.resetPassword', u.username, 'temp-pass issued');
@@ -696,46 +720,41 @@ async function handle(request, env) {
 }
 
 /* ---------------- settlement engine ---------------- */
-async function settleMatch(env, m, winner) {
-  const bets = (await env.DB.prepare("SELECT b.*, u.username FROM bets b JOIN users u ON u.id = b.user_id WHERE b.match_id = ? AND b.status = 'pending'").bind(m.id).all()).results;
-  let won = 0, lost = 0, payout = 0;
-  const stmts = [env.DB.prepare('UPDATE matches SET result = ? WHERE id = ?').bind(winner, m.id)];
-  for (const b of bets) {
-    if (b.side === winner) {
-      won++;
-      const credit = +(b.amount * (1 + b.rate / 100)).toFixed(2);
-      payout += credit;
-      const fresh = await env.DB.prepare('UPDATE users SET balance = balance + ? WHERE id = ? RETURNING balance').bind(credit, b.user_id).first();
-      stmts.push(
-        env.DB.prepare("UPDATE bets SET status = 'won', settled_at = ? WHERE id = ?").bind(now(), b.id),
-        env.DB.prepare('INSERT INTO transactions (id, user_id, type, amount, balance_after, ref, note, status, created_at) VALUES (?,?,"bet_win",?,?,?,?,"done",?)')
-          .bind(uid('t'), b.user_id, credit, fresh.balance, m.title, `Toss win @${b.rate} (stake ${b.amount})`, now())
-      );
-    } else {
-      lost++;
-      const bal = await env.DB.prepare('SELECT balance FROM users WHERE id = ?').bind(b.user_id).first();
-      stmts.push(
-        env.DB.prepare("UPDATE bets SET status = 'lost', settled_at = ? WHERE id = ?").bind(now(), b.id),
-        env.DB.prepare('INSERT INTO transactions (id, user_id, type, amount, balance_after, ref, note, status, created_at) VALUES (?,?,"bet_loss",0,?,?,?,"done",?)')
-          .bind(uid('t'), b.user_id, bal.balance, m.title, `Toss lost (stake ${b.amount})`, now())
-      );
-    }
-  }
-  await env.DB.batch(stmts);
-  return { won, lost, payout: +payout.toFixed(2) };
+async function settleMatch(env, m, winner, actor) {
+  const stamp = now();
+  const pending = "match_id=? AND status='pending' AND EXISTS(SELECT 1 FROM matches WHERE id=? AND result IS NULL)";
+  const [summary,,,,result] = await env.DB.batch([
+    env.DB.prepare(`SELECT count(*) n, count(*) FILTER(WHERE side=?) won,
+      coalesce(sum(CASE WHEN side=? THEN round(amount*(100+rate))/100.0 ELSE 0 END),0) payout
+      FROM bets WHERE ${pending}`).bind(winner,winner,m.id,m.id),
+    env.DB.prepare(`WITH payouts AS (
+      SELECT *,CASE WHEN side=? THEN round(amount*(100+rate))/100.0 ELSE 0 END credit FROM bets WHERE ${pending}
+    ) INSERT INTO transactions(id,user_id,type,amount,balance_after,ref,note,created_at)
+      SELECT 'result_'||b.id,b.user_id,CASE WHEN credit>0 THEN 'bet_win' ELSE 'bet_loss' END,credit,
+      round(u.balance+sum(credit) OVER(PARTITION BY b.user_id ORDER BY b.created_at,b.id),2),?,
+      'Toss '||b.side||' @'||b.rate||' (stake '||b.amount||')',?
+      FROM payouts b JOIN users u ON u.id=b.user_id ORDER BY b.created_at,b.id`).bind(winner,m.id,m.id,m.title,stamp),
+    env.DB.prepare(`WITH credits AS (
+      SELECT user_id,sum(round(amount*(100+rate))/100.0) total FROM bets WHERE ${pending} AND side=? GROUP BY user_id
+    ) UPDATE users SET balance=round(balance+credits.total,2) FROM credits WHERE users.id=credits.user_id`).bind(m.id,m.id,winner),
+    env.DB.prepare(`UPDATE bets SET status=CASE WHEN side=? THEN 'won' ELSE 'lost' END,settled_at=? WHERE ${pending}`).bind(winner,stamp,m.id,m.id),
+    env.DB.prepare('UPDATE matches SET result=? WHERE id=? AND result IS NULL').bind(winner,m.id),
+    env.DB.prepare("INSERT INTO audit_log SELECT ?,?,'match.result',?,?,? WHERE changes()=1").bind(uid('a'),actor,m.title,'winner='+winner,stamp)
+  ]);
+  if (!result.meta.changes) return null;
+  const {n,won,payout} = summary.results[0];
+  return {won,lost:n-won,payout:+payout.toFixed(2)};
 }
 
-/* ---------------- referral stats ---------------- */
-async function referralStats(env, code) {
-  const users = (await env.DB.prepare("SELECT id FROM users WHERE referred_by = ? AND role = 'user'").bind(code).all()).results;
-  const ids = users.map((u) => u.id);
-  const q = async (sql, ...b) => (await env.DB.prepare(sql).bind(...b).first());
-  const inList = ids.length ? ids : ['-'];
-  const ph = inList.map(() => '?').join(',');
-  const deposits = (await q(`SELECT COALESCE(SUM(amount),0) s FROM deposits WHERE status='approved' AND user_id IN (${ph})`, ...inList)).s;
-  const withdrawals = (await q(`SELECT COALESCE(SUM(amount),0) s FROM withdrawals WHERE status='approved' AND user_id IN (${ph})`, ...inList)).s;
-  const volume = (await q(`SELECT COALESCE(SUM(amount),0) s FROM bets WHERE user_id IN (${ph})`, ...inList)).s;
-  return { users: ids.length, deposits, withdrawals, net: +(deposits - withdrawals).toFixed(2), betVolume: volume };
+async function referralRows(env,code=null) {
+  const rows = await env.DB.prepare(`WITH totals AS (
+    SELECT user_id,sum(amount) volume FROM bets GROUP BY user_id
+  ) SELECT c.code,c.label,c.user_id userId,c.created_at createdAt,count(u.id) users,
+    coalesce(sum(u.total_deposited),0) deposits,coalesce(sum(u.total_withdrawn),0) withdrawals,
+    coalesce(sum(t.volume),0) betVolume FROM referral_codes c
+    LEFT JOIN users u ON u.referred_by=c.code AND u.role='user'
+    LEFT JOIN totals t ON t.user_id=u.id WHERE (? IS NULL OR c.code=?) GROUP BY c.code ORDER BY deposits DESC`).bind(code,code).all();
+  return rows.results.map(r=>({...r,net:+(r.deposits-r.withdrawals).toFixed(2)}));
 }
 
 const mapReq = (r) => ({ id: r.id, userId: r.user_id, amount: r.amount, note: r.note, status: r.status, createdAt: r.created_at, processedBy: r.processed_by, processedAt: r.processed_at, reason: r.reason || null });

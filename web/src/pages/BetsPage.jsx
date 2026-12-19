@@ -8,7 +8,9 @@ export default function BetsPage() {
   const [bets, setBets] = useState(null);
   const [tab, setTab] = useState('open');
 
-  useEffect(() => { GET('/bets').then(setBets).catch(() => {}); }, []);
+  const [error,setError]=useState('');
+  useEffect(() => { GET('/bets').then(setBets).catch(e => setError(e.message)); }, []);
+  if (error) return <AppShell><div className="page center-screen" role="alert">{error}<button className="btn" onClick={()=>location.reload()}>Retry</button></div></AppShell>;
   if (!bets) return <AppShell><div className="page center-screen"><Spinner /></div></AppShell>;
 
   const open = bets.filter((b) => b.status === 'pending');

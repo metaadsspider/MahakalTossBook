@@ -41,7 +41,7 @@ export default function PanelPage() {
   const tabs = isOwner ? OWNER_TABS : ADMIN_TABS;
 
   const loadSettings = useCallback(() => GET('/admin/settings').then(setSettings).catch((e) => toast(e.message, 'err')), []);
-  useEffect(() => { loadSettings(); }, [loadSettings]);
+  useEffect(() => { if (user.role !== 'user') loadSettings(); }, [loadSettings,user.role]);
 
   if (user.role !== 'admin' && user.role !== 'owner') {
     return (
@@ -66,7 +66,7 @@ export default function PanelPage() {
         <div className="flex">
           <span className={'chip ' + (isOwner ? 'gold' : 'blue')}><Icons.crown style={{ width: 12, height: 12 }} /> {user.username}</span>
           <button className="btn btn-dark btn-sm" onClick={() => nav('/')}>App</button>
-          <button className="btn btn-dark btn-sm" onClick={logout}><Icons.logout style={{ width: 14, height: 14 }} /></button>
+          <button aria-label="Logout" className="btn btn-dark btn-sm" onClick={logout}><Icons.logout style={{ width: 14, height: 14 }} /></button>
         </div>
       </div>
 

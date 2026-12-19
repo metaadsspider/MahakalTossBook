@@ -1,8 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { GET, token } from './lib/api';
-import { REF_KEY } from './lib/mock/mockDb';
-import { ToastProvider, Icons } from './components/ui';
+import { GET, token, REF_KEY } from './lib/api';
+import { ToastProvider, Icons, toast } from './components/ui';
 
 import LoginPage from './pages/LoginPage';
 import OnboardingPage from './pages/OnboardingPage';
@@ -20,6 +19,8 @@ export const useAuth = () => useContext(AuthCtx);
 
 export function Guard({ children }) {
   const { user, ready } = useAuth();
+  const {pathname} = useLocation();
+  if (user && (user.mustChangePassword || !user.hasWithdrawalPassword || !user.tcAccepted) && pathname !== '/onboarding') return <Navigate to="/onboarding" replace />;
   if (!ready || !user) return <div className="center-screen"><Icons.coin style={{ width: 60, height: 60, color: 'var(--gold)' }} /></div>;
   return children;
 }
@@ -75,18 +76,32 @@ export default function App() {
   const nav = useNavigate();
 
   const refreshMe = useCallback(async () => {
-    if (!token.get()) { setUser(null); return null; }
+    const current = token.get();
+    if (!current) { setUser(null); return null; }
     try {
       const me = await GET('/me');
+      if (current !== token.get()) return null;
       setUser(me);
       return me;
-    } catch {
-      setUser(null);
+    } catch (err) {
+      if (!token.get()) setUser(null);
+      else if (current === token.get()) toast(err.message,'err');
       return null;
     }
   }, []);
 
   useEffect(() => { refreshMe().finally(() => setReady(true)); }, [refreshMe]);
+
+  useEffect(() => {
+    const end = () => setUser(null);
+    const sync = e => { if (e.key === 'tossking_token' || e.key === 'tossking_demo_token' || !e.key) { end(); refreshMe(); } };
+    window.addEventListener('session-ended',end);
+    window.addEventListener('storage',sync);
+    return () => {
+      window.removeEventListener('session-ended',end);
+      window.removeEventListener('storage',sync);
+    };
+  },[refreshMe]);
 
   /* capture referral code from landing URL */
   useEffect(() => {
@@ -99,17 +114,10 @@ export default function App() {
     if (!ready) return;
     const pub = loc.pathname === '/login' || loc.pathname === '/terms';
     if (!user && !pub) nav('/login', { replace: true });
-    if (user && loc.pathname === '/login') {
-      const onboard = user.mustChangePassword || !user.hasWithdrawalPassword || !user.tcAccepted;
-      if (onboard && user.role === 'user') nav('/onboarding', { replace: true });
-      else if (onboard && user.role !== 'user') nav('/onboarding', { replace: true });
-      else if (user.role === 'owner' || user.role === 'admin') nav('/panel', { replace: true });
-      else nav('/', { replace: true });
-    }
-    if (user) {
-      const onboard = user.mustChangePassword || !user.hasWithdrawalPassword || !user.tcAccepted;
-      if (onboard && loc.pathname !== '/onboarding' && loc.pathname !== '/terms') nav('/onboarding', { replace: true });
-      if (!onboard && loc.pathname === '/onboarding') nav(user.role === 'owner' || user.role === 'admin' ? '/panel' : '/', { replace: true });
+    if (user && loc.pathname !== '/terms') {
+      const pending = user.mustChangePassword || !user.hasWithdrawalPassword || !user.tcAccepted;
+      if (pending && loc.pathname !== '/onboarding') nav('/onboarding',{replace:true});
+      if (!pending && ['/login','/onboarding'].includes(loc.pathname)) nav(user.role === 'user' ? '/' : '/panel',{replace:true});
     }
   }, [user, ready, loc.pathname, loc.search, nav]);
 

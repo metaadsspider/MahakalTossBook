@@ -1,15 +1,17 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import TermsBody from './TermsBody';
-import { AppShell } from '../App';
+import { AppShell, useAuth } from '../App';
 
 export default function TermsPage() {
+  const nav = useNavigate();
+  const {user}=useAuth();
   return (
     <AppShell>
       <div className="page">
         <div className="between" style={{ margin: '14px 4px' }}>
           <div className="site-name" style={{ fontSize: 20 }}>Rules &amp; Terms</div>
-          <Link className="link small" to={-1}>‹ Back</Link>
+          <button className="link small" onClick={() => window.history.state?.idx ? nav(-1) : nav(user ? '/profile' : '/login')}>‹ Back</button>
         </div>
         <div className="card gold">
           <TermsBody />
