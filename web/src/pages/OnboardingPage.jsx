@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { POST } from '../lib/api';
-import { useAuth } from '../App';
+import { BookHeader, useAuth } from '../App';
 import { toast, Icons } from '../components/ui';
 import TermsBody from './TermsBody';
 
@@ -19,7 +19,7 @@ export default function OnboardingPage() {
 
   return (
     <div className="login-wrap" style={{ justifyContent: 'flex-start', paddingTop: 56 }}>
-      <div className="site-name" style={{ fontSize: 22 }}>Account Setup</div>
+      <BookHeader/><div className="site-name" style={{ fontSize: 22 }}>Account Setup</div>
       <div className="login-sub">Welcome <b className="gold">{user?.username}</b> — secure your account first (one time)</div>
 
       <div className="steps">

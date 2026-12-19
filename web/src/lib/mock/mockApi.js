@@ -23,12 +23,12 @@ function pubUser(u) {
 const fullUser = (d, id) => d.users.find((u) => u.id === id);
 const userName = (d, id) => (d.users.find((u) => u.id === id) || {}).username || 'unknown';
 
-function tokenFor(u) { return btoa(JSON.stringify({ uid: u.id, exp: Date.now() + 12 * 3600000 })); }
+function tokenFor(u) { return btoa(JSON.stringify({ uid: u.id, version:u.version || 0, exp: Date.now() + 12 * 3600000 })); }
 function auth(d, token) {
   try {
     const p = JSON.parse(atob(token));
     if (p.exp < Date.now()) return null;
-    return d.users.find((u) => u.id === p.uid) || null;
+    return d.users.find((u) => u.id === p.uid && (u.version||0)===(p.version||0)) || null;
   } catch { return null; }
 }
 function requireRole(d, token, roles) {
@@ -94,7 +94,7 @@ export async function mockApi(method, path, body, token) {
   // ---------- public ----------
   if (m === 'settings' && method === 'GET') {
     const s = d.settings;
-    return ok({ site_name: s.site_name, site_logo_url: s.site_logo_url, telegram_id_url: s.telegram_id_url, telegram_deposit_url: s.telegram_deposit_url, telegram_withdraw_url: s.telegram_withdraw_url, referral_note: s.referral_note, min_bet: s.min_bet, max_bet: s.max_bet, min_deposit: s.min_deposit, min_withdraw: s.min_withdraw });
+    return ok({ site_name: s.site_name, site_logo_url: s.site_logo_url, telegram_recovery_url: s.telegram_recovery_url || '', telegram_id_url: s.telegram_id_url, telegram_deposit_url: s.telegram_deposit_url, telegram_withdraw_url: s.telegram_withdraw_url, referral_note: s.referral_note, min_bet: s.min_bet, max_bet: s.max_bet, min_deposit: s.min_deposit, min_withdraw: s.min_withdraw });
   }
 
   if (m === 'auth' && s1 === 'login' && method === 'POST') {
@@ -363,7 +363,7 @@ export async function mockApi(method, path, body, token) {
       if (method === 'GET') return ok(d.settings);
       if (method === 'PUT') {
         if (me.role !== 'owner') return err(403, 'Only the owner can edit settings');
-        const allowed = ['site_name', 'site_logo_url', 'telegram_id_url', 'telegram_deposit_url', 'telegram_withdraw_url', 'referral_note', 'min_bet', 'max_bet', 'min_deposit', 'min_withdraw'];
+        const allowed = ['site_name', 'site_logo_url', 'telegram_recovery_url', 'telegram_id_url', 'telegram_deposit_url', 'telegram_withdraw_url', 'referral_note', 'min_bet', 'max_bet', 'min_deposit', 'min_withdraw'];
         allowed.forEach((k) => { if (B[k] !== undefined) d.settings[k] = B[k]; });
         db.save(d); db.audit(me.id, 'settings.update', '', allowed.filter((k) => B[k] !== undefined).join(','));
         return ok(d.settings);
@@ -434,7 +434,7 @@ export async function mockApi(method, path, body, token) {
       }
       if (s3 === 'reset-password' && method === 'POST') {
         const temp = 'T' + Math.random().toString(36).slice(2, 8).toUpperCase();
-        u.password = 'mock$' + temp; u.mustChangePassword = true; u.lockedUntil = 0; u.failedCount = 0;
+        u.version=(u.version||0)+1; u.password = 'mock$' + temp; u.mustChangePassword = true; u.lockedUntil = 0; u.failedCount = 0;
         db.save(d); db.audit(me.id, 'user.resetPassword', u.username, 'temp-pass issued');
         return ok({ tempPassword: temp });
       }

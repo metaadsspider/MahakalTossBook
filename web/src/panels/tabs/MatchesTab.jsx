@@ -27,7 +27,7 @@ export default function MatchesTab() {
 
       {!matches ? <div className="center-screen"><div className="spin" /></div> : (
         <div className="tbl-wrap">
-          <table className="ptable">
+          <table className="ptable cards-table">
             <thead>
               <tr>
                 <th>Match</th><th>Teams</th><th>End Time</th><th>Rate</th><th>Pool</th><th>Status</th><th>Actions</th>
@@ -42,7 +42,7 @@ export default function MatchesTab() {
                       {m.badge === 'live_soon' && <span title="Live Soon">⭐</span>}
                       <b>{m.title}</b>
                     </div>
-                    <div className="small muted">{m.visible ? '' : 'hidden'}</div>
+                    <div className="small muted">{m.visible === false ? 'hidden' : ''}</div>
                   </td>
                   <td>
                     <div className="flex" style={{ gap: 5 }}>
@@ -51,10 +51,10 @@ export default function MatchesTab() {
                       <span className={'tg-' + m.teamB.grad} style={{ padding: '3px 8px', borderRadius: 7, fontSize: 11, fontWeight: 700 }}>{m.teamB.name}</span>
                     </div>
                   </td>
-                  <td>{new Date(m.endTime).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
-                  <td><b className="gold">{m.rate}</b></td>
-                  <td>{m.pool} / {money(m.volume)}</td>
-                  <td>
+                  <td data-label="End time">{new Date(m.endTime).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
+                  <td data-label="Rate"><b className="gold">{m.rate}</b></td>
+                  <td data-label="Pool">{m.pool} / {money(m.volume)}</td>
+                  <td data-label="Status">
                     {m.result ? <span className="chip green">Settled ({m.result === 'A' ? 'A won' : 'B won'})</span>
                       : Date.now() > m.endTime ? <span className="chip gray">Waiting result</span>
                       : <span className="chip gold">Open</span>}

@@ -46,14 +46,8 @@ export default function HomePage() {
   return (
     <AppShell>
       <TabBar active={tab} onTab={(t) => { setTab(t); if (t !== 'toss') toast('Coming soon — only TOSS is live', ''); }} />
-      <div className="page">
-        <div className="between" style={{ margin: '6px 4px 2px' }}>
-          <div className="flex">
-            <span className="chip gold"><Icons.wallet style={{ width: 13, height: 13 }} /> {money(user.balance)}</span>
-          </div>
-          <div className="small muted">Hi, <b className="gold">{user.username}</b> 👋</div>
-        </div>
-
+      <div className="page home-page">
+        <div className="match-heading"><h1>Toss matches</h1><span className="small muted">Hi, <b className="gold">{user.username}</b></span></div>
         {tab !== 'toss' ? (
           <div className="empty">
             <Icons.trophy />
@@ -67,12 +61,12 @@ export default function HomePage() {
             No toss events right now.<br />New matches drop daily — check back soon!
           </div>
         ) : (
-          matches
+          <div className="match-grid">{matches
             .filter((m) => m.state !== 'settled')
             .concat(matches.filter((m) => m.state === 'settled' && Date.now() - (m.settledAt || 0) < 7200000).sort((a,b)=>b.settledAt-a.settledAt))
             .map((m) => (
               <MatchCard key={m.id} match={m} onBet={setBetMatch} bellOn={!!bells[m.id]} onBell={toggleBell} />
-            ))
+            ))}</div>
         )}
       </div>
 

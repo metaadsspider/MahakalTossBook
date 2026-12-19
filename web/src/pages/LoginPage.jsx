@@ -1,20 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { POST, GET, REF_KEY } from '../lib/api';
+import { POST, REF_KEY } from '../lib/api';
 import { useAuth } from '../App';
+import Recovery from '../components/Recovery';
+import {bookName} from '../lib/brand';
 import { Logo, toast, Icons } from '../components/ui';
 import { copyText } from '../lib/format';
 
 export default function LoginPage() {
   const nav = useNavigate();
-  const { setUser } = useAuth();
+  const { setUser, brand:settings } = useAuth();
   const [username, setU] = useState('');
   const [password, setP] = useState('');
   const [busy, setBusy] = useState(false);
-  const [settings, setSettings] = useState(null);
+  const [forgot,setForgot] = useState(false);
   const ref = localStorage.getItem(REF_KEY) || '';
 
-  useEffect(() => { GET('/settings').then(setSettings).catch(e => toast(e.message,'err')); }, []);
+
 
   const go = async (e) => {
     e.preventDefault();
@@ -36,7 +38,7 @@ export default function LoginPage() {
   return (
     <div className="login-wrap">
       <Logo src={settings?.site_logo_url} />
-      <div className="site-name">{settings?.site_name || 'TOSS KING'}</div>
+      <div className="site-name">{bookName(settings)}</div>
       <div className="login-sub">Official Toss Betting Platform — 18+ only, play responsibly</div>
 
       <div className="login-card card gold">
@@ -62,11 +64,13 @@ export default function LoginPage() {
             {busy ? 'Logging in…' : 'Login'}
           </button>
         </form>
+        <button className="forgot" onClick={()=>setForgot(true)}>Forgot password?</button>
+        {forgot && <Recovery username={username} settings={settings} onClose={()=>setForgot(false)}/>}
 
         <div className="divider">Don&apos;t have an ID?</div>
-        <a className="btn btn-outline" href={settings?.telegram_id_url || '#'} target="_blank" rel="noreferrer">
+        {settings?.telegram_id_url && !settings.telegram_id_url.includes('/your_getid_bot') && <a className="btn btn-outline" href={settings.telegram_id_url} target="_blank" rel="noreferrer">
           <Icons.tg /> Get ID from Telegram
-        </a>
+        </a>}
         <div className="login-note">
           New IDs are issued only from our official Telegram.
           {ref ? <> Tell us code <b className="gold">{ref}</b> when you ask for your ID.</> : null}

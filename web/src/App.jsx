@@ -1,7 +1,9 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { GET, token, REF_KEY } from './lib/api';
-import { ToastProvider, Icons, toast } from './components/ui';
+import {bookName} from './lib/brand';
+import {money} from './lib/format';
+import { ToastProvider, Logo, Icons, toast } from './components/ui';
 
 import LoginPage from './pages/LoginPage';
 import OnboardingPage from './pages/OnboardingPage';
@@ -25,9 +27,20 @@ export function Guard({ children }) {
   return children;
 }
 
+export function BookHeader() {
+  const {brand,user}=useAuth();
+  const nav=useNavigate();
+  return <header className="book-head">
+    <div className="brand-title"><Logo src={brand?.site_logo_url} size={48}/><strong>{bookName(brand)}</strong></div>
+    {user && !user.mustChangePassword && user.hasWithdrawalPassword && user.tcAccepted &&
+      <button className="wallet-pill" aria-label="View balance" onClick={()=>nav('/wallet')}><Icons.wallet/>{money(user.balance)}</button>}
+  </header>;
+}
+
 export function AppShell({ children }) {
   return (
     <div className="app-shell">
+      <BookHeader/>
       {children}
       <BottomNav />
     </div>
@@ -71,6 +84,15 @@ function BottomNav() {
 
 export default function App() {
   const [user, setUser] = useState(null);
+  const [brand,setBrand]=useState(null);
+  useEffect(()=>{
+    let active=true;
+    const sync=()=>GET('/settings').then(s=>{if(active)setBrand(s)}).catch(e=>toast(e.message,'err'));
+    sync();
+    window.addEventListener('focus',sync);
+    return ()=>{active=false;window.removeEventListener('focus',sync)};
+  },[]);
+  useEffect(()=>{document.title=bookName(brand)},[brand]);
   const [ready, setReady] = useState(false);
   const loc = useLocation();
   const nav = useNavigate();
@@ -128,7 +150,7 @@ export default function App() {
   }, [nav]);
 
   return (
-    <AuthCtx.Provider value={{ user, setUser, refreshMe, logout, ready }}>
+    <AuthCtx.Provider value={{ user, setUser, refreshMe, logout, ready, brand, setBrand }}>
       <ToastProvider>
       {!ready ? (
         <div className="center-screen"><Icons.coin style={{ width: 60, height: 60, color: 'var(--gold)' }} /></div>

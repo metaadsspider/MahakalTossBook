@@ -20,11 +20,9 @@ export default function BetsPage() {
   return (
     <AppShell>
       <div className="page">
-        <div className="tabbar" style={{ position: 'static', padding: '14px 0 6px' }}>
+        <div className="tabbar" style={{ gridTemplateColumns:'repeat(2,minmax(0,1fr))',position: 'static', padding: '14px 0 6px' }}>
           <button className={'tab' + (tab === 'open' ? ' active' : '')} onClick={() => setTab('open')}>Open ({open.length})</button>
           <button className={'tab' + (tab === 'hist' ? ' active' : '')} onClick={() => setTab('hist')}>History ({hist.length})</button>
-          <button className="tab" style={{ opacity: 0.35, cursor: 'default' }}>—</button>
-          <button className="tab" style={{ opacity: 0.35, cursor: 'default' }}>—</button>
         </div>
 
         {list.length === 0 && (

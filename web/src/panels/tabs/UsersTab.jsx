@@ -1,4 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import {useAuth} from '../../App';
+import {bookName} from '../../lib/brand';
 import { GET, POST, PATCH } from '../../lib/api';
 import { Modal, toast, Icons } from '../../components/ui';
 import { money, dateStr, copyText } from '../../lib/format';
@@ -24,7 +26,7 @@ export default function UsersTab({ isOwner, adminsOnly }) {
     <>
       <div className="between mb8 wrap">
         <div className="sect-title" style={{ margin: 0 }}>{title}</div>
-        <div className="flex">
+        <div className="flex user-tools">
           {!adminsOnly && (
             <input
               className="qamt" style={{ width: 160, padding: '9px 10px', textAlign: 'left', minWidth: 130 }}
@@ -41,7 +43,7 @@ export default function UsersTab({ isOwner, adminsOnly }) {
         <div className="empty">No accounts found</div>
       ) : (
         <div className="tbl-wrap">
-          <table className="ptable">
+          <table className="ptable accounts">
             <thead>
               <tr>
                 <th>User</th><th>Balance</th>{!adminsOnly && <th>Referred By</th>}<th>Deposited</th><th>Withdrawn</th><th>Status</th><th>Actions</th>
@@ -56,16 +58,16 @@ export default function UsersTab({ isOwner, adminsOnly }) {
                       <div><b>{u.username}</b><div className="small muted">{dateStr(u.createdAt).split(',')[0]}</div></div>
                     </div>
                   </td>
-                  <td><b className="gold">{money(u.balance)}</b></td>
+                  <td data-label="Balance"><b className="gold">{money(u.balance)}</b></td>
                   {!adminsOnly && (
-                    <td>
+                    <td data-label="Referred by">
                       {isOwner ? (
                         <button className="link small" onClick={() => setAction({ user: u, kind: 'ref' })}>{u.referredBy ? <b className="gold">{u.referredBy}</b> : <span className="muted">set —</span>}</button>
                       ) : (u.referredBy ? <span className="chip gray">{u.referredBy}</span> : <span className="muted">—</span>)}
                     </td>
                   )}
-                  <td className="small">{money(u.totalDeposited)}</td>
-                  <td className="small">{money(u.totalWithdrawn)}</td>
+                  <td data-label="Deposited" className="small">{money(u.totalDeposited)}</td>
+                  <td data-label="Withdrawn" className="small">{money(u.totalWithdrawn)}</td>
                   <td>
                     {u.banned ? <span className="chip red">Banned</span> : <span className="chip green">Active</span>}
                   </td>
@@ -77,7 +79,7 @@ export default function UsersTab({ isOwner, adminsOnly }) {
                           <button className="btn btn-sm btn-dark" onClick={() => setAction({ user: u, kind: 'debit' })}>− Coins</button>
                         </>
                       )}
-                      {isOwner && <button className="btn btn-sm btn-dark" onClick={() => setAction({ user: u, kind: 'temp' })}>Temp Pass</button>}
+                      {isOwner && <button className="btn btn-sm btn-dark" onClick={() => setAction({ user: u, kind: 'temp' })}>Reset password</button>}
                       {!u.banned
                         ? <button className="btn btn-sm btn-red" onClick={() => POST(`/admin/users/${u.id}/ban`, { reason: 'rule violation' }).then(load).catch((e) => toast(e.message, 'err'))}>Ban</button>
                         : <button className="btn btn-sm btn-green" onClick={() => POST(`/admin/users/${u.id}/unban`).then(load).catch((e) => toast(e.message, 'err'))}>Unban</button>}
@@ -149,6 +151,7 @@ function CreateUserModal({ adminsOnly, onClose, onCreated }) {
 
 /* ---------- show temp password ---------- */
 function TempPassModal({ created, onClose }) {
+  const {brand}=useAuth();
   return (
     <Modal title="Account Created ✓" onClose={onClose}>
       <div className="sec-note">Send these details to the user on Telegram. They <b>must</b> change the password at first login.</div>
@@ -159,7 +162,7 @@ function TempPassModal({ created, onClose }) {
         <div className="tp">{created.tempPassword}</div>
         {created.user.balance > 0 && <div className="small mt8">Opening coins: <b className="gold">{money(created.user.balance)}</b></div>}
       </div>
-      <button className="btn mt14" onClick={() => copyText(`TOSS KING\nUser ID: ${created.user.username}\nTemp password: ${created.tempPassword}\nLogin & change your password immediately.`).then(() => toast('Details copied — paste in Telegram', 'ok'))}>
+      <button className="btn mt14" onClick={() => copyText(`${bookName(brand)}\nUser ID: ${created.user.username}\nTemp password: ${created.tempPassword}\nLogin & change your password immediately.`).then(() => toast('Details copied — paste in Telegram', 'ok'))}>
         <Icons.copy /> Copy Details for Telegram
       </button>
     </Modal>
@@ -173,6 +176,7 @@ function ActionModal({ action, onClose, onDone }) {
   const [note, setNote] = useState('');
   const [codes, setCodes] = useState([]);
   const [refCode, setRefCode] = useState(user.referredBy || '');
+  const [verified,setVerified]=useState(false);
   const [newTemp, setNewTemp] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -202,8 +206,8 @@ function ActionModal({ action, onClose, onDone }) {
       title={kind === 'credit' ? `Credit coins — ${user.username}`
         : kind === 'debit' ? `Debit coins — ${user.username}`
         : kind === 'ref' ? `Referral link — ${user.username}`
-        : `New temp password — ${user.username}`}
-      onClose={onClose}
+        : `Reset password — ${user.username}`}
+      onClose={()=>{if(!busy)onClose()}}
     >
       {kind === 'credit' || kind === 'debit' ? (
         <>
@@ -230,19 +234,21 @@ function ActionModal({ action, onClose, onDone }) {
         </>
       ) : newTemp ? (
         <>
+          <p className="small muted">Shown once. Send privately to the verified account holder. They must change it at the next sign-in.</p>
           <div className="temp-pass-box">
             <div className="small muted">NEW TEMPORARY PASSWORD FOR {user.username.toUpperCase()}</div>
             <div className="tp">{newTemp}</div>
           </div>
-          <button className="btn mt14" onClick={() => copyText(`New temp password for ${user.username}: ${newTemp}`).then(() => toast('Copied', 'ok'))}>
-            <Icons.copy /> Copy
+          <button className="btn mt14" onClick={() => copyText(`User ID: ${user.username}\nTemporary password: ${newTemp}\nSign in and change this password immediately.`).then(() => toast('Copied', 'ok')).catch(()=>toast('Select the temporary password to copy it manually','err'))}>
+            <Icons.copy /> Copy login details
           </button>
           <button className="btn btn-dark mt8" onClick={() => { onDone(); onClose(); }}>Done</button>
         </>
       ) : (
         <>
-          <div className="sec-note">This replaces the login password with a new temporary one. The user must change it at next login. Also clears any brute-force lock.</div>
-          <button className="btn" onClick={run} disabled={busy}>{busy ? 'Working…' : 'Generate Temp Password'}</button>
+          <div className="sec-note">This signs out {user.username}, replaces their login password and clears any login lock. Their balance and withdrawal PIN stay unchanged.</div>
+          <label className="verified"><input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/> I verified this person owns the account using an existing trusted contact.</label>
+          <button className="btn" onClick={run} disabled={busy || !verified}>{busy ? 'Generating…' : 'Generate temporary password'}</button>
         </>
       )}
     </Modal>

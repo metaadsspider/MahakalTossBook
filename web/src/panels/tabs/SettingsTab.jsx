@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import {bookName,telegramContact} from '../../lib/brand';
 import { PUT } from '../../lib/api';
 import { toast, Icons, Spinner } from '../../components/ui';
 
@@ -6,22 +7,24 @@ import { toast, Icons, Spinner } from '../../components/ui';
 export default function SettingsTab({ settings, reload, isOwner }) {
   const [f, setF] = useState(null);
   const [busy, setBusy] = useState(false);
-  if (!f && settings) setF({ ...settings });
+  if (!f && settings) setF({ ...settings, site_name:bookName(settings) });
   if (!f) return <div className="center-screen"><div className="spin" /></div>;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
 
   const save = async () => {
+    const recovery=telegramContact(f.telegram_recovery_url);
+    if(f.telegram_recovery_url?.trim() && !recovery) return toast('Enter a Telegram username like @YourSupport or a direct t.me link','err');
     setBusy(true);
     try {
-      await PUT('/admin/settings', { ...f, min_bet: +f.min_bet, max_bet: +f.max_bet, min_deposit: +f.min_deposit, min_withdraw: +f.min_withdraw });
-      toast('Settings saved', 'ok'); reload();
+      const saved=await PUT('/admin/settings', { ...f, telegram_recovery_url:recovery, min_bet: +f.min_bet, max_bet: +f.max_bet, min_deposit: +f.min_deposit, min_withdraw: +f.min_withdraw });
+      setF(saved); toast('Settings saved', 'ok'); reload(saved);
     } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
 
   const F = (label, k, hint) => (
     <div className="field">
-      <label>{label}</label>
-      <input value={f[k] || ''} onChange={set(k)} disabled={!isOwner} />
+      <label htmlFor={k}>{label}</label>
+      <input id={k} value={f[k] || ''} onChange={set(k)} disabled={!isOwner} />
       {hint && <div className="hint">{hint}</div>}
     </div>
   );
@@ -31,8 +34,9 @@ export default function SettingsTab({ settings, reload, isOwner }) {
       <div className="sect-title" style={{ marginTop: 0 }}>Site Branding</div>
       <div className="pgrid pcard">
         {F('Site name', 'site_name')}
-        {F('Site logo URL (Google image link)', 'site_logo_url', 'Leave empty to use the built-in gold coin logo')}
+        {F('Site logo URL (Google image link)', 'site_logo_url', 'Leave blank for the Mahakal logo')}
         {F('Get-ID Telegram link', 'telegram_id_url', 'Shown on login screen — new users go here to get an ID')}
+        {F('Password recovery Telegram', 'telegram_recovery_url', 'Use @username or https://t.me/username for a private support chat. Blank uses the Get ID contact.')}
         {F('Deposit Telegram link', 'telegram_deposit_url', 'Where users are redirected after creating a deposit request')}
         {F('Withdrawal Telegram link', 'telegram_withdraw_url', 'Where users are redirected after creating a withdrawal request')}
       </div>

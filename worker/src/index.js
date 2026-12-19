@@ -101,7 +101,7 @@ async function getSettings(env, keys) {
   return o;
 }
 const NUM_SETTINGS = ['min_bet', 'max_bet', 'min_deposit', 'min_withdraw'];
-const TEXT_SETTINGS = ['site_name', 'site_logo_url', 'telegram_id_url', 'telegram_deposit_url', 'telegram_withdraw_url', 'referral_note'];
+const TEXT_SETTINGS = ['site_name', 'site_logo_url', 'telegram_recovery_url', 'telegram_id_url', 'telegram_deposit_url', 'telegram_withdraw_url', 'referral_note'];
 
 function pubUser(u) {
   return {
@@ -224,7 +224,7 @@ async function handle(request, env) {
     const s = await getSettings(env);
     return ok({
       site_name: s.site_name, site_logo_url: s.site_logo_url,
-      telegram_id_url: s.telegram_id_url, telegram_deposit_url: s.telegram_deposit_url,
+      telegram_recovery_url: s.telegram_recovery_url || '', telegram_id_url: s.telegram_id_url, telegram_deposit_url: s.telegram_deposit_url,
       telegram_withdraw_url: s.telegram_withdraw_url, referral_note: s.referral_note,
       min_bet: +s.min_bet, max_bet: +s.max_bet, min_deposit: +s.min_deposit, min_withdraw: +s.min_withdraw
     }, request, env);
@@ -581,6 +581,8 @@ async function handle(request, env) {
       if (method === 'GET') return ok(await getSettings(env), request, env);
       if (method === 'PUT') {
         if (me.role !== 'owner') return json({ ok: false, error: 'Only the owner can edit settings' }, 403, request, env);
+        if (body.telegram_recovery_url && !/^https:\/\/t\.me\/[a-z][a-z0-9_]{3,31}$/i.test(body.telegram_recovery_url))
+          return bad('Use a direct Telegram support link',null,request,env);
         const limits = {...await getSettings(env), ...body};
         if (NUM_SETTINGS.some(k => !validAmount(+limits[k]) || +limits[k] < 1 || +limits[k] > 1000000) || +limits.min_bet > +limits.max_bet)
           return bad('Invalid limits. Minimum bet must not exceed maximum.', null, request, env);
@@ -691,8 +693,11 @@ async function handle(request, env) {
       if (seg[3] === 'reset-password') {
         const temp = b64url(crypto.getRandomValues(new Uint8Array(12)));
         const hash = await hashPassword(temp);
-        await env.DB.prepare('UPDATE users SET password_hash = ?, must_change_password = 1, locked_until = 0, failed_count = 0 WHERE id = ?').bind(hash, u.id).run();
-        await audit(env, me.id, 'user.resetPassword', u.username, 'temp-pass issued');
+        const [reset] = await env.DB.batch([
+          env.DB.prepare("UPDATE users SET password_hash=?, must_change_password=1, locked_until=0, failed_count=0 WHERE id=? AND password_hash=? AND role!='owner'").bind(hash,u.id,u.password_hash),
+          env.DB.prepare("INSERT INTO audit_log(id,actor_id,action,target,details,created_at) SELECT ?,?,'user.resetPassword',username,'Temporary password issued',? FROM users WHERE id=? AND password_hash=?").bind(uid('a'),me.id,now(),u.id,hash)
+        ]);
+        if (!reset.meta.changes) return bad('Account changed. Refresh and verify the account again.',null,request,env);
         return ok({ tempPassword: temp }, request, env);
       }
       if (seg[3] === 'reset-withdrawal-password') {

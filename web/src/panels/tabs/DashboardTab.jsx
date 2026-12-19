@@ -1,57 +1,70 @@
-import React, { useEffect, useState } from 'react';
-import { GET } from '../../lib/api';
-import { money, timeAgo } from '../../lib/format';
-import { Icons, toast } from '../../components/ui';
+import React, {useEffect,useState} from 'react';
+import {GET} from '../../lib/api';
+import {money} from '../../lib/format';
+import {Icons} from '../../components/ui';
 
-export default function DashboardTab({ isOwner }) {
-  const [stats, setStats] = useState(null);
-  const [over, setOver] = useState(null);
-  useEffect(() => {
-    GET('/admin/stats').then(setStats).catch((e) => toast(e.message, 'err'));
-    if (isOwner) GET('/owner/overview').then(setOver).catch(() => {});
-  }, [isOwner]);
-
-  if (!stats) return <div className="center-screen"><div className="spin" /></div>;
-
-  const S = (l, v, hl) => (
-    <div className={'stat' + (hl ? ' hl' : '')} key={l}>
-      <div className="sl">{l}</div>
-      <div className="sv">{v}</div>
+export default function DashboardTab({isOwner,select,needsContact}) {
+  const [data,setData]=useState(null);
+  const [error,setError]=useState('');
+  const [revision,refresh]=useState(0);
+  const [busy,setBusy]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    setBusy(true);
+    setError('');
+    Promise.all([GET('/admin/stats'),isOwner ? GET('/owner/overview') : null])
+      .then(([stats,over])=>{if(active)setData({stats,over,time:new Date()})})
+      .catch(e=>{if(active)setError(e.message)})
+      .finally(()=>{if(active)setBusy(false)});
+    return ()=>{active=false};
+  },[isOwner,revision]);
+  const reload=<button className="refresh" disabled={busy} onClick={()=>refresh(n=>n+1)}>
+    <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" strokeWidth="2" fill="none" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>{busy?'Updating…':'Refresh'}</button>;
+  if (!data) return <div className="center-screen">{error ? <>{error}{reload}</> : <div className="spin"/>}</div>;
+  const {stats:s,over:o,time}=data;
+  const metric=(label,value,Icon,tab)=> <button className="metric" onClick={()=>select(tab)}>
+    <span><Icon/>{label}</span><strong>{value}</strong>
+  </button>;
+  const row=(label,value)=> <div className="summary-row"><span>{label}</span><b>{value}</b></div>;
+  return <div className="overview">
+    <div className="between"><div><h1>Overview</h1><span className="small muted">Updated {time.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span></div>{reload}</div>
+    {error && <p role="alert">{error}</p>}
+    <div className="focus-grid">
+      <section className="balance-feature">
+        <div className="kicker"><Icons.wallet/> Total player balance</div>
+        <strong>{money(s.totalBalance)}</strong>
+        <button onClick={()=>select('users')}>Manage users <span>→</span></button>
+      </section>
+      <section className="queue">
+        <h2>Pending requests</h2>
+        {['deposits','withdrawals'].map((id,i)=><button key={id} onClick={()=>select(id)}>
+          <span className={'arrow '+(i?'out':'')}><svg viewBox="0 0 20 20" stroke="currentColor" fill="none" strokeWidth="2" aria-hidden="true"><path d={i?'M4 16 16 4M5 4h11v11':'M16 4 4 16M4 5v11h11'}/></svg></span>{i?'Withdrawals':'Deposits'}
+          <b>{i?s.pendingWithdrawals:s.pendingDeposits}</b><span aria-hidden="true">›</span>
+        </button>)}
+      </section>
     </div>
-  );
-
-  return (
-    <>
-      <div className="stat-grid">
-        {S('Total Users', stats.totalUsers, true)}
-        {S('Users Balance', money(stats.totalBalance), true)}
-        {S('Pending Deposits', stats.pendingDeposits)}
-        {S('Pending Withdrawals', stats.pendingWithdrawals)}
-        {S('Open Bets', stats.openBets)}
-        {S("Bets (24h)", stats.todayBets)}
-        {S("Volume (24h)", money(stats.todayVolume))}
-        {S('Banned IDs', stats.bannedUsers)}
-      </div>
-
-      {over && (
-        <>
-          <div className="sect-title">Financials (Owner View)</div>
-          <div className="stat-grid">
-            {S('Admins', over.admins)}
-            {S('Total Deposits In', money(over.totalDeposits))}
-            {S('Total Withdrawals Out', money(over.totalWithdrawals))}
-            {S('Bet Volume', money(over.betVolume))}
-            {S('Bet Payouts', money(over.payouts))}
-            {S('House P/L', money(over.housePL), true)}
-          </div>
-          <div className="list-item mt14" style={{ background: 'rgba(245,200,66,0.05)', borderColor: 'rgba(201,162,39,0.4)' }}>
-            <Icons.bolt style={{ width: 17, height: 17, color: 'var(--gold)' }} />
-            <div className="li-title small" style={{ textTransform: 'none' }}>
-              House P/L = total stakes − total win payouts. Users&apos; total balance: <b className="gold">{money(over.totalUserBalance)}</b>
-            </div>
-          </div>
-        </>
-      )}
-    </>
-  );
+    {needsContact && <button className="setup-link" onClick={()=>select('settings')}><Icons.tg/> Set up Telegram password recovery <span>→</span></button>}
+    <div className="metrics">
+      {metric('Players',s.totalUsers,Icons.users,'users')}
+      {metric('Open bets',s.openBets,Icons.ticket,'matches')}
+      {metric('Bets · 24h',s.todayBets,Icons.chart,'matches')}
+      {metric('Volume · 24h',money(s.todayVolume),Icons.coin,'matches')}
+    </div>
+    <div className="summaries">
+      {o && <section><h2>Financial summary</h2>
+        {row('Deposits',money(o.totalDeposits))}
+        {row('Withdrawals',money(o.totalWithdrawals))}
+        {row('Total stakes',money(o.betVolume))}
+        {row('Win payouts',money(o.payouts))}
+        {row('House P/L',<span className={o.housePL<0?'negative':'gold'}>{money(o.housePL)}</span>)}
+      </section>}
+      <section><h2>Accounts</h2>
+        {row('Banned players',s.bannedUsers)}
+        {o && row('Admins',o.admins)}
+        {isOwner && <button className="shortcut" onClick={()=>select('users')}><Icons.lock/> Reset a user password <span>→</span></button>}
+        <button className="shortcut" onClick={()=>select('matches')}><Icons.trophy/> Manage matches <span>→</span></button>
+        {isOwner && <button className="shortcut" onClick={()=>select('audit')}><Icons.book/> View audit log <span>→</span></button>}
+      </section>
+    </div>
+  </div>;
 }

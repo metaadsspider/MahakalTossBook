@@ -38,7 +38,7 @@ export default function OpsTab({ kind }) {
         <div className="empty">No {status} {kind}</div>
       ) : (
         <div className="tbl-wrap">
-          <table className="ptable">
+          <table className="ptable cards-table">
             <thead>
               <tr>
                 <th>{isDep ? 'User' : 'User'}</th><th>Amount</th><th>{isDep ? 'Payment Ref' : 'Details'}</th><th>Time</th><th>Status</th>{status === 'pending' && <th>Actions</th>}
@@ -48,10 +48,10 @@ export default function OpsTab({ kind }) {
               {rows.map((r) => (
                 <tr key={r.id}>
                   <td><div className="u-cell"><span className="avatar">{r.username?.[0]?.toUpperCase()}</span><b>{r.username}</b></div></td>
-                  <td><b className="gold">{money(r.amount)}</b></td>
-                  <td className="small">{r.note || '—'}</td>
-                  <td className="small muted">{dateStr(r.createdAt)}</td>
-                  <td>
+                  <td data-label="Amount"><b className="gold">{money(r.amount)}</b></td>
+                  <td data-label={isDep?'Reference':'Details'} className="small">{r.note || '—'}</td>
+                  <td data-label="Time" className="small muted">{dateStr(r.createdAt)}</td>
+                  <td data-label="Status">
                     <span className={'chip ' + (r.status === 'approved' ? 'green' : r.status === 'rejected' ? 'red' : 'gray')}>{r.status}</span>
                     {r.processedBy && <div className="small muted">by {r.processedBy}</div>}
                   </td>

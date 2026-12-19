@@ -133,7 +133,7 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 );
 
 INSERT OR IGNORE INTO settings (key, value) VALUES
-  ('site_name', 'TOSS KING'),
+  ('site_name', 'Mahakal Toss Book'),
   ('site_logo_url', ''),
   ('telegram_id_url', 'https://t.me/your_getid_bot'),
   ('telegram_deposit_url', 'https://t.me/your_pay_desk'),

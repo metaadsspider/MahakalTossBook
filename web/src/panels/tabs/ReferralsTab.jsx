@@ -31,7 +31,7 @@ export default function ReferralsTab() {
         <div className="empty">No referral links yet</div>
       ) : (
         <div className="tbl-wrap mt8">
-          <table className="ptable">
+          <table className="ptable cards-table">
             <thead>
               <tr><th>Link</th><th>Label</th><th>Users</th><th>Deposits In</th><th>Withdrawn</th><th>Net</th><th>Bet Volume</th><th>Share</th></tr>
             </thead>
@@ -41,12 +41,12 @@ export default function ReferralsTab() {
                 return (
                   <tr key={c.code}>
                     <td><b className="gold">{c.code}</b><div className="small muted">{c.userId ? 'personal link' : 'agent / promo'}</div></td>
-                    <td className="small">{c.label}</td>
-                    <td><b>{c.users}</b></td>
-                    <td><b className="gold">{money(c.deposits)}</b></td>
-                    <td className="small">{money(c.withdrawals)}</td>
-                    <td className={'amt ' + (c.net >= 0 ? 'pos' : 'neg')}>{money(c.net)}</td>
-                    <td className="small muted">{money(c.betVolume)}</td>
+                    <td data-label="Label" className="small">{c.label}</td>
+                    <td data-label="Users"><b>{c.users}</b></td>
+                    <td data-label="Deposits"><b className="gold">{money(c.deposits)}</b></td>
+                    <td data-label="Withdrawn" className="small">{money(c.withdrawals)}</td>
+                    <td data-label="Net" className={'amt ' + (c.net >= 0 ? 'pos' : 'neg')}>{money(c.net)}</td>
+                    <td data-label="Bet volume" className="small muted">{money(c.betVolume)}</td>
                     <td>
                       <button className="btn btn-sm btn-dark" onClick={() => copyText(link).then(() => toast('Link copied', 'ok'))}>
                         <Icons.copy style={{ width: 13, height: 13 }} /> Copy

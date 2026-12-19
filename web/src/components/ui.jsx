@@ -74,13 +74,11 @@ export const Spinner = () => <div className="spin" />;
 
 /* ---------- logo (settings override supported) ---------- */
 export function Logo({ src, size = 96 }) {
-  return (
-    <div className="site-logo" style={{ width: size, height: size }}>
-      {src
-        ? <img src={src} alt="logo" onError={(e) => { e.currentTarget.remove(); }} />
-        : <Icons.coin style={{ width: size * 0.55, height: size * 0.55, color: 'var(--gold)' }} />}
-    </div>
-  );
+  const [failed,setFailed]=useState(null);
+  const source = src && failed !== src ? src : '/mahakal.svg';
+  return <div className="site-logo" style={{width:size,height:size}}>
+    <img src={source} alt="" onError={()=>setFailed(src)} />
+  </div>;
 }
 
 /* ---------- team logo with fallback initials ---------- */

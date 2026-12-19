@@ -11,7 +11,7 @@ const DB_KEY = 'tossking_db_v1';
 export const REF_KEY = 'tossking_ref';
 
 const DEFAULT_SETTINGS = {
-  site_name: 'TOSS KING',
+  site_name: 'Mahakal Toss Book',
   site_logo_url: '', // empty = built-in gold coin logo
   telegram_id_url: 'https://t.me/tossking_support', // get new ID
   telegram_deposit_url: 'https://t.me/tossking_pay', // deposit desk
