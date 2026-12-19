@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
   must_change_password INTEGER NOT NULL DEFAULT 0,
   tc_accepted INTEGER NOT NULL DEFAULT 0,
   banned INTEGER NOT NULL DEFAULT 0,
+  archive_version TEXT,
   referred_by TEXT,                  -- referral code that brought this user
   total_deposited REAL NOT NULL DEFAULT 0,
   total_withdrawn REAL NOT NULL DEFAULT 0,

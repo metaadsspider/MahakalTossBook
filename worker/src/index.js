@@ -69,7 +69,8 @@ async function verifyPassword(password, stored) {
 async function hmacKey(env) {
   return crypto.subtle.importKey('raw', enc.encode(env.JWT_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
-const version = u => [u.password_hash.split('$')[1], u.withdrawal_hash?.split('$')[1], u.role].join(':');
+const archived = u => u.archive_version?.startsWith('removed:') || false;
+const version = u => [u.password_hash.split('$')[1], u.withdrawal_hash?.split('$')[1], u.role].join(':') + (u.archive_version || '');
 async function signToken(user, env) {
   const head = b64url(enc.encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));
   const payload = b64url(enc.encode(JSON.stringify({ uid: user.id, v: version(user), exp: Math.floor(now()/1000) + 43200 })));
@@ -108,7 +109,7 @@ function pubUser(u) {
     id: u.id, username: u.username, role: u.role, balance: u.balance,
     mustChangePassword: !!u.must_change_password,
     hasWithdrawalPassword: !!u.withdrawal_hash,
-    tcAccepted: !!u.tc_accepted, banned: !!u.banned,
+    archived: archived(u), tcAccepted: !!u.tc_accepted, banned: !!u.banned,
     referredBy: u.referred_by,
     personalCode: u.personal_code || 'R-' + u.username.toUpperCase().slice(0,18),
     totalDeposited: u.total_deposited, totalWithdrawn: u.total_withdrawn,
@@ -135,7 +136,7 @@ async function authUser(request, env) {
   const payload = await verifyToken(h.slice(7), env);
   if (!payload) return null;
   const user = await env.DB.prepare('SELECT *, (SELECT code FROM referral_codes WHERE user_id=users.id ORDER BY created_at LIMIT 1) personal_code FROM users WHERE id = ?').bind(payload.uid).first();
-  return user && payload.v === version(user) ? user : null;
+  return user && !archived(user) && payload.v === version(user) ? user : null;
 }
 function requireUser(u, request, env, roles) {
   if (!u) return json({ok:false,error:'Session expired. Please log in again.',code:'expired'},401,request,env);
@@ -262,6 +263,7 @@ async function handle(request, env) {
         `Invalid username or password. ${max-failure.failed_count} attempt(s) left before lock.`;
       return json({ok:false,error},401,request,env);
     }
+    if (archived(u)) return json({ok:false,error:'Account removed. Contact support.'},403,request,env);
     if (u.banned) return json({ ok: false, error: 'Your ID is banned. Contact support on Telegram.', code: 'banned' }, 403, request, env);
     await env.DB.prepare('UPDATE users SET failed_count = 0, locked_until = 0, last_login_at = ? WHERE id = ?').bind(now(), u.id).run();
     return ok({ token: await signToken(u, env), user: pubUser(u) }, request, env);
@@ -381,8 +383,10 @@ async function handle(request, env) {
     if (!validAmount(amount) || amount < +s.min_deposit) return bad(`Minimum deposit is ${s.min_deposit}`, null, request, env);
     if (!body.note || String(body.note).trim().length < 3) return bad('Enter your payment reference (UTR / TXN ID)', null, request, env);
     const id = uid('d');
-    await env.DB.prepare('INSERT INTO deposits (id, user_id, amount, note, status, created_at) VALUES (?,?,?,?,"pending",?)')
-      .bind(id, me.id, amount, String(body.note).trim().slice(0, 120), now()).run();
+    const inserted = await env.DB.prepare(`INSERT INTO deposits (id,user_id,amount,note,status,created_at)
+      SELECT ?,id,?,?,'pending',? FROM users WHERE id=? AND archive_version IS ?`)
+      .bind(id, amount, String(body.note).trim().slice(0, 120), now(),me.id,me.archive_version).run();
+    if (!inserted.meta.changes) return bad('Account changed. Sign in again.',null,request,env);
     return ok({ request: { id, amount }, telegram: s.telegram_deposit_url }, request, env);
   }
 
@@ -428,9 +432,9 @@ async function handle(request, env) {
       const dayAgo = now() - 86400000;
       const q = (sql, ...b) => b.length ? env.DB.prepare(sql).bind(...b).first() : env.DB.prepare(sql).first();
       return ok({
-        totalUsers: (await q('SELECT COUNT(*) c FROM users WHERE role = ?', 'user')).c,
+        totalUsers: (await q("SELECT COUNT(*) c FROM users WHERE role = ? AND COALESCE(archive_version,'') NOT LIKE 'removed:%'", 'user' )).c,
         totalBalance: (await q("SELECT COALESCE(SUM(balance),0) s FROM users WHERE role = 'user'")).s,
-        bannedUsers: (await q("SELECT COUNT(*) c FROM users WHERE banned = 1 AND role = 'user'")).c,
+        bannedUsers: (await q("SELECT COUNT(*) c FROM users WHERE banned = 1 AND role = 'user' AND COALESCE(archive_version,'') NOT LIKE 'removed:%'")).c,
         pendingDeposits: (await q("SELECT COUNT(*) c FROM deposits WHERE status = 'pending'")).c,
         pendingWithdrawals: (await q("SELECT COUNT(*) c FROM withdrawals WHERE status = 'pending'")).c,
         openBets: (await q("SELECT COUNT(*) c FROM bets WHERE status = 'pending'")).c,
@@ -534,9 +538,27 @@ async function handle(request, env) {
       }
     }
 
+    if (seg[1] === 'users' && seg.length===4 && ['archive','restore'].includes(seg[3]) && method==='POST') {
+      const remove = seg[3]==='archive';
+      const marker = (remove?'removed:':'restored:') + crypto.randomUUID();
+      const [result] = await env.DB.batch([
+        env.DB.prepare(`UPDATE users SET archive_version=? WHERE id=? AND role='user'
+          AND COALESCE(archive_version LIKE 'removed:%',0)=?
+          AND (?=0 OR (balance=0
+            AND NOT EXISTS(SELECT 1 FROM bets WHERE user_id=users.id AND status='pending')
+            AND NOT EXISTS(SELECT 1 FROM deposits WHERE user_id=users.id AND status='pending')
+            AND NOT EXISTS(SELECT 1 FROM withdrawals WHERE user_id=users.id AND status='pending')))
+          RETURNING id`).bind(marker,seg[2],+!remove,+remove),
+        env.DB.prepare(`INSERT INTO audit_log(id,actor_id,action,target,details,created_at)
+          SELECT ?,?,?,username,?,? FROM users WHERE id=? AND archive_version=?`)
+          .bind(uid('a'),me.id,'user.'+seg[3],seg[2],now(),seg[2],marker)
+      ]);
+      if (!result.results.length) return bad(remove?'Check the account is current, with zero balance and no pending bets or payments.':'Removed user not found',null,request,env);
+      return ok({archived:remove},request,env);
+    }
     if (seg[1] === 'users' && method === 'GET') {
       const rows = await env.DB.prepare(
-        `SELECT *, (SELECT code FROM referral_codes WHERE user_id=users.id ORDER BY created_at LIMIT 1) personal_code FROM users WHERE role IN ('user','admin') ${query.role==='admin'? "AND role='admin'" : query.role==='user'?"AND role='user'":''} ${query.q ? 'AND username LIKE ?' : ''} ORDER BY balance DESC LIMIT 500`
+        `SELECT *, (SELECT code FROM referral_codes WHERE user_id=users.id ORDER BY created_at LIMIT 1) personal_code FROM users WHERE role IN ('user','admin') AND COALESCE(archive_version LIKE 'removed:%',0)=${query.archived==='1'?1:0} ${query.role==='admin'? "AND role='admin'" : query.role==='user'?"AND role='user'":''} ${query.q ? 'AND username LIKE ?' : ''} ORDER BY balance DESC LIMIT 500`
       ).bind(...(query.q ? ['%' + query.q.toLowerCase() + '%'] : [])).all();
       return ok(rows.results.map(pubUser), request, env);
     }
@@ -546,13 +568,13 @@ async function handle(request, env) {
         const exists = await env.DB.prepare('SELECT code FROM referral_codes WHERE code = ? AND (user_id IS NULL OR user_id<>?)').bind(code,seg[2]).first();
         if (!exists) return bad('Unknown referral code', null, request, env);
       }
-      const updated = await env.DB.prepare('UPDATE users SET referred_by = ? WHERE id = ? AND role = ?').bind(code, seg[2], 'user').run();
+      const updated = await env.DB.prepare('UPDATE users SET referred_by = ? WHERE id = ? AND role = ? AND COALESCE(archive_version,\'\') NOT LIKE \'removed:%\'').bind(code, seg[2], 'user').run();
       if (!updated.meta.changes) return bad('Player not found',null,request,env);
       return ok({ updated: true }, request, env);
     }
     if (seg[1] === 'users' && seg[2] && ['ban','unban'].includes(seg[3]) && method === 'POST') {
       const banned = seg[3] === 'ban';
-      const update = await env.DB.prepare("UPDATE users SET banned = ? WHERE id = ? AND role IN ('user','admin') AND id<>?")
+      const update = await env.DB.prepare("UPDATE users SET banned = ? WHERE id = ? AND role IN ('user','admin') AND id<>? AND COALESCE(archive_version,'') NOT LIKE 'removed:%'")
         .bind(+banned,seg[2],me.id).run();
       if (!update.meta.changes) return bad('Cannot change this account',null,request,env);
       await audit(env,me.id,'user.'+seg[3],seg[2],String(body.reason || '').slice(0,120));
@@ -626,7 +648,7 @@ async function handle(request, env) {
     if (seg[1] === 'overview' && method === 'GET') {
       const q = (sql, ...b) => b.length ? env.DB.prepare(sql).bind(...b).first() : env.DB.prepare(sql).first();
       return ok({
-        totalUsers: (await q("SELECT COUNT(*) c FROM users WHERE role = 'user'")).c,
+        totalUsers: (await q("SELECT COUNT(*) c FROM users WHERE role = 'user' AND COALESCE(archive_version,'') NOT LIKE 'removed:%'")).c,
         admins: (await q("SELECT COUNT(*) c FROM users WHERE role = 'admin'")).c,
         totalUserBalance: (await q("SELECT COALESCE(SUM(balance),0) s FROM users WHERE role = 'user'")).s,
         totalDeposits: (await q("SELECT COALESCE(SUM(amount),0) s FROM deposits WHERE status = 'approved'")).s,
@@ -674,7 +696,7 @@ async function handle(request, env) {
     if (seg[1] === 'users' && seg[2] && method === 'POST') {
       const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(seg[2]).first();
       if (!u) return bad('User not found', null, request, env);
-      if (u.role === 'owner' || u.id === me.id) return bad('Cannot manage this account', null, request, env);
+      if (archived(u) || u.role === 'owner' || u.id === me.id) return bad('Cannot manage this account', null, request, env);
 
       if (seg[3] === 'credit' || seg[3] === 'debit') {
         const amount = +body.amount;
@@ -683,7 +705,7 @@ async function handle(request, env) {
         const id = uid('t');
         const [ledger] = await env.DB.batch([
           env.DB.prepare(`INSERT INTO transactions(id,user_id,type,amount,balance_after,note,created_at)
-            SELECT ?,id,'adjustment',?,round(balance+?,2),?,? FROM users WHERE id=? AND balance>=? RETURNING balance_after`)
+            SELECT ?,id,'adjustment',?,round(balance+?,2),?,? FROM users WHERE id=? AND balance>=? AND COALESCE(archive_version,'') NOT LIKE 'removed:%' RETURNING balance_after`)
             .bind(id,delta,delta,String(body.note||me.role+' '+seg[3]).slice(0,120),now(),u.id,-delta),
           env.DB.prepare('UPDATE users SET balance=round(balance+?,2) WHERE id=? AND EXISTS(SELECT 1 FROM transactions WHERE id=?)').bind(delta,u.id,id),
           env.DB.prepare('INSERT INTO audit_log SELECT ?,?,?,?,?,? FROM transactions WHERE id=?').bind(uid('a'),me.id,'user.'+seg[3],u.username,String(amount),now(),id)

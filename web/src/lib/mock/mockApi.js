@@ -14,7 +14,7 @@ function pubUser(u) {
     id: u.id, username: u.username, role: u.role, balance: u.balance,
     mustChangePassword: u.mustChangePassword,
     hasWithdrawalPassword: !!u.withdrawalPassword,
-    tcAccepted: u.tcAccepted, banned: u.banned,
+    archived: !!u.archived, tcAccepted: u.tcAccepted, banned: u.banned,
     referredBy: u.referredBy, personalCode: personalCode(u),
     totalDeposited: u.totalDeposited, totalWithdrawn: u.totalWithdrawn,
     createdAt: u.createdAt, lastLoginAt: u.lastLoginAt
@@ -28,7 +28,7 @@ function auth(d, token) {
   try {
     const p = JSON.parse(atob(token));
     if (p.exp < Date.now()) return null;
-    return d.users.find((u) => u.id === p.uid && (u.version||0)===(p.version||0)) || null;
+    return d.users.find((u) => u.id === p.uid && !u.archived && (u.version||0)===(p.version||0)) || null;
   } catch { return null; }
 }
 function requireRole(d, token, roles) {
@@ -111,6 +111,7 @@ export async function mockApi(method, path, body, token) {
       const left = 5 - u.failedCount;
       return err(401, u.lockedUntil > Date.now() ? 'Too many failed attempts. ID locked for 15 min.' : `Invalid username or password. ${left} attempt(s) left before 15-min lock.`);
     }
+    if (u.archived) return err(403,'Account removed. Contact support.');
     if (u.banned) return err(403, 'Your ID is banned. Contact support on Telegram.', 'banned');
     u.failedCount = 0; u.lockedUntil = 0; u.lastLoginAt = Date.now();
     db.save(d);
@@ -228,9 +229,9 @@ export async function mockApi(method, path, body, token) {
       const users = d.users.filter((u) => u.role === 'user');
       const dayAgo = Date.now() - 86400000;
       return ok({
-        totalUsers: users.length,
+        totalUsers: users.filter(u=>!u.archived).length,
         totalBalance: +users.reduce((s, u) => s + u.balance, 0).toFixed(2),
-        bannedUsers: users.filter((u) => u.banned).length,
+        bannedUsers: users.filter((u) => u.banned && !u.archived).length,
         pendingDeposits: d.deposits.filter((x) => x.status === 'pending').length,
         pendingWithdrawals: d.withdrawals.filter((x) => x.status === 'pending').length,
         openBets: d.bets.filter((b) => b.status === 'pending').length,
@@ -327,10 +328,22 @@ export async function mockApi(method, path, body, token) {
     }
 
     if (s1 === 'users' && method === 'GET') {
-      let list = d.users.filter((u) => u.role !== 'owner' && (!query.role || u.role === query.role));
+      let list = d.users.filter((u) => !!u.archived === (query.archived==='1') && u.role !== 'owner' && (!query.role || u.role === query.role));
       if (query.q) list = list.filter((u) => u.username.includes(query.q.toLowerCase()));
       return ok(list.sort((a, b) => b.balance - a.balance).map((u) => ({ ...pubUser(u), balance: u.balance, referredBy: u.referredBy })));
     }
+    if (s1==='users' && s2 && ['archive','restore'].includes(s3) && method==='POST') {
+      const u=fullUser(d,s2), remove=s3==='archive';
+      if (u?.role!=='user' || !!u.archived===remove) return err(400,'Account unavailable');
+      if (remove && (u.balance!==0 || [d.bets,d.deposits,d.withdrawals].some(list=>list.some(x=>x.userId===s2 && x.status==='pending'))))
+        return err(400,'Removal requires zero balance and no pending bets or payments.');
+      u.archived=remove;
+      u.version=(u.version||0)+1;
+      db.save(d);
+      db.audit(me.id,'user.'+s3,u.username,s2);
+      return ok({archived:remove});
+    }
+    if (s1==='users' && s2 && fullUser(d,s2)?.archived) return err(400,'Restore this account first');
     if (s1 === 'users' && s2 && s3 === 'ban' && method === 'POST') {
       const u = fullUser(d, s2); if (!u || u.role === 'owner' || me.id===u.id) return err(400, 'Cannot ban this account');
       u.banned = true; db.save(d); db.audit(me.id, 'user.ban', u.username, B.reason || 'rule violation');
@@ -338,7 +351,7 @@ export async function mockApi(method, path, body, token) {
     }
     if (s1 === 'users' && s2 && s3 === 'unban' && method === 'POST') {
       const u = fullUser(d, s2); if (!u) return err(404, 'Not found');
-      if (u.role==='owner' || me.id===u.id) return err(400,'Cannot manage this account');
+      if (u.archived || u.role==='owner' || me.id===u.id) return err(400,'Cannot manage this account');
       u.banned = false; db.save(d); db.audit(me.id, 'user.unban', u.username, '');
       return ok({ banned: false });
     }
@@ -395,7 +408,7 @@ export async function mockApi(method, path, body, token) {
       const betVolume = d.bets.reduce((s, b) => s + b.amount, 0);
       const payouts = d.txns.filter((t) => t.type === 'bet_win').reduce((s, t) => s + t.amount, 0);
       return ok({
-        totalUsers: users.length, admins: d.users.filter((u) => u.role === 'admin').length,
+        totalUsers: users.filter(u=>!u.archived).length, admins: d.users.filter((u) => u.role === 'admin').length,
         totalUserBalance: +users.reduce((s, u) => s + u.balance, 0).toFixed(2),
         totalDeposits: +deposits.toFixed(2), totalWithdrawals: +withdrawals.toFixed(2),
         betVolume: +betVolume.toFixed(2), payouts: +payouts.toFixed(2),
@@ -419,7 +432,7 @@ export async function mockApi(method, path, body, token) {
 
     if (s1 === 'users' && s2) {
       const u = fullUser(d, s2); if (!u) return err(404, 'User not found');
-      if (u.role==='owner' || me.id===u.id) return err(400,'Cannot manage this account');
+      if (u.archived || u.role==='owner' || me.id===u.id) return err(400,'Cannot manage this account');
       if (s3 === 'credit' && method === 'POST') {
         const amt = num(B.amount);
         if (!amt || amt <= 0) return err(400, 'Enter a valid amount');

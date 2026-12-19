@@ -9,19 +9,38 @@ import { money, dateStr, copyText } from '../../lib/format';
 export default function UsersTab({ adminsOnly }) {
   const {user:actor}=useAuth();
   const [rows, setRows] = useState(null);
+  const [removed,setRemoved] = useState(false);
+  const [busy,setBusy] = useState(false);
+  const request = React.useRef(0);
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
   const [action, setAction] = useState(null); // {user, kind: 'credit'|'debit'|'ref'|'temp'}
   const [created, setCreated] = useState(null);
 
   const load = useCallback(() => {
-    GET(adminsOnly ? '/admin/users?all=1&role=admin' : '/admin/users?role=user' + (q ? '&q=' + encodeURIComponent(q) : ''))
-      .then((list) => setRows(list.filter((u) => (adminsOnly ? u.role === 'admin' : u.role === 'user'))))
+    const seq=++request.current;
+    return GET(adminsOnly ? '/admin/users?all=1&role=admin' : '/admin/users?role=user' + (removed?'&archived=1':'') + (q ? '&q=' + encodeURIComponent(q) : ''))
+      .then((list) => seq===request.current && setRows(list.filter((u) => (adminsOnly ? u.role === 'admin' : u.role === 'user'))))
       .catch((e) => toast(e.message, 'err'));
-  }, [q, adminsOnly]);
-  useEffect(() => { const timer=setTimeout(load,250); return ()=>clearTimeout(timer); }, [load]);
+  }, [q, adminsOnly, removed]);
+  useEffect(() => { const timer=setTimeout(load,250); return ()=>{clearTimeout(timer); request.current++;}; }, [load]);
 
-  const title = adminsOnly ? 'Admin Accounts' : 'Users — Balances & Coins';
+  async function toggleRemoved(u) {
+    if (!u.archived && u.balance!==0) return toast('Removal requires a zero balance.', 'err');
+    const prompt = u.archived
+      ? 'Restore '+u.username+'? Existing bans still apply.'
+      : 'Remove '+u.username+'? This signs them out and blocks login. History stays available and you can restore them later.';
+    if (busy || !window.confirm(prompt)) return;
+    setBusy(true);
+    try {
+      await POST('/admin/users/'+u.id+(u.archived?'/restore':'/archive'),{});
+      toast(u.username+(u.archived?' restored':' removed'));
+      await load();
+    } catch(e) { toast(e.message,'err'); }
+    finally { setBusy(false); }
+  }
+
+  const title = adminsOnly ? 'Admin Accounts' : removed ? 'Removed users' : 'Users — Balances & Coins';
 
   return (
     <>
@@ -31,9 +50,13 @@ export default function UsersTab({ adminsOnly }) {
           {!adminsOnly && (
             <input
               className="qamt" style={{ width: 160, padding: '9px 10px', textAlign: 'left', minWidth: 130 }}
-              placeholder="Search username…" value={q} onChange={(e) => setQ(e.target.value.toLowerCase())}
+              disabled={busy} placeholder="Search username…" value={q} onChange={(e) => setQ(e.target.value.toLowerCase())}
             />
           )}
+          {!adminsOnly && <button className="btn btn-sm btn-dark" disabled={busy}
+            onClick={()=>{setRows(null); setQ(''); setRemoved(!removed);}}>
+            {removed?'Back to users':'Removed users'}
+          </button>}
           <button className="btn btn-sm" onClick={() => setCreating(true)}>＋ Create {adminsOnly ? 'Admin' : 'User'}</button>
         </div>
       </div>
@@ -54,22 +77,23 @@ export default function UsersTab({ adminsOnly }) {
                   <td>
                     <div className="u-cell">
                       <span className={'avatar' + (u.banned ? ' ban' : '')}>{u.username[0].toUpperCase()}</span>
-                      <div><b>{u.username}</b><div className="small muted">{dateStr(u.createdAt).split(',')[0]}</div></div>
+                      <div><b>{u.username}</b><div className="small muted">Joined {dateStr(u.createdAt).split(',')[0]}</div>
+                      <div className="small muted">Last login {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : '— never'}</div></div>
                     </div>
                   </td>
                   <td data-label="Balance"><b className="gold">{money(u.balance)}</b></td>
                   {!adminsOnly && (
                     <td data-label="Referred by">
-                        <button className="link small" onClick={() => setAction({ user: u, kind: 'ref' })}>{u.referredBy ? <b className="gold">{u.referredBy}</b> : <span className="muted">set —</span>}</button>
+                        <button disabled={u.archived} className="link small" onClick={() => setAction({ user: u, kind: 'ref' })}>{u.referredBy ? <b className="gold">{u.referredBy}</b> : <span className="muted">set —</span>}</button>
                     </td>
                   )}
                   <td data-label="Deposited" className="small">{money(u.totalDeposited)}</td>
                   <td data-label="Withdrawn" className="small">{money(u.totalWithdrawn)}</td>
                   <td>
-                    {u.banned ? <span className="chip red">Banned</span> : <span className="chip green">Active</span>}
+                    {u.archived ? <span className="chip red">Removed</span> : u.banned ? <span className="chip red">Banned</span> : <span className="chip green">Active</span>}
                   </td>
                   <td>
-                    {actor.id === u.id ? <span className="muted small">Your account</span> : <div className="pactions">
+                     {u.archived ? <button className="btn btn-sm btn-green" disabled={busy} onClick={()=>toggleRemoved(u)}>Restore</button> : actor.id === u.id ? <span className="muted small">Your account</span> : <div className="pactions">
                       {!adminsOnly && (
                         <>
                           <button className="btn btn-sm" onClick={() => setAction({ user: u, kind: 'credit' })}>+ Coins</button>
@@ -80,6 +104,7 @@ export default function UsersTab({ adminsOnly }) {
                       {!u.banned
                         ? <button className="btn btn-sm btn-red" onClick={() => POST(`/admin/users/${u.id}/ban`, { reason: 'rule violation' }).then(load).catch((e) => toast(e.message, 'err'))}>Ban</button>
                         : <button className="btn btn-sm btn-green" onClick={() => POST(`/admin/users/${u.id}/unban`).then(load).catch((e) => toast(e.message, 'err'))}>Unban</button>}
+                      {!adminsOnly && <button className="btn btn-sm btn-red" disabled={busy} onClick={()=>toggleRemoved(u)}>Remove</button>}
                     </div>}
                   </td>
                 </tr>
