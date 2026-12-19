@@ -37,7 +37,7 @@ export default function ProfilePage() {
         </button>
         <button className="list-item" style={{ width: '100%', cursor: 'pointer', textAlign: 'left' }} onClick={() => setModal('wpass')}>
           <div className="li-main"><div className="li-title"><Icons.shield style={{ width: 15, height: 15, verticalAlign: -2, color: 'var(--gold)' }} /> Change Withdrawal Password</div>
-            <div className="li-sub"><span>Required for every withdrawal</span></div></div>
+            <div className="li-sub"><span>Keep this password private</span></div></div>
           <span className="chev gold">›</span>
         </button>
 

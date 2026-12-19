@@ -37,8 +37,8 @@ export default function SettingsTab({ settings, reload, isOwner }) {
         {F('Site logo URL (Google image link)', 'site_logo_url', 'Leave blank for the Mahakal logo')}
         {F('Get-ID Telegram link', 'telegram_id_url', 'Shown on login screen — new users go here to get an ID')}
         {F('Password recovery Telegram', 'telegram_recovery_url', 'Use @username or https://t.me/username for a private support chat. Blank uses the Get ID contact.')}
-        {F('Deposit Telegram link', 'telegram_deposit_url', 'Where users are redirected after creating a deposit request')}
-        {F('Withdrawal Telegram link', 'telegram_withdraw_url', 'Where users are redirected after creating a withdrawal request')}
+        {F('Deposit Telegram link', 'telegram_deposit_url', 'Deposit opens this Telegram contact directly (@username or https://t.me/username)')}
+        {F('Withdrawal Telegram link', 'telegram_withdraw_url', 'Withdraw opens this Telegram contact directly (@username or https://t.me/username)')}
       </div>
 
       <div className="sect-title">Limits</div>

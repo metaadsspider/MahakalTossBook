@@ -11,14 +11,14 @@ export default function TermsBody() {
       <ul>
         <li>IDs are issued <b>only through official Telegram</b> with a temporary ID + password.</li>
         <li>On first login you are <b>compulsorily required to change your temporary password</b>.</li>
-        <li>You must also set a separate <b>withdrawal password</b> — it is required for every withdrawal.</li>
+        <li>You must also set a separate <b>withdrawal password</b> during account setup.</li>
         <li><b>One person = one account.</b> Account sharing, selling, or operating someone else&apos;s ID is not allowed.</li>
         <li>Multi-accounting, fake identities, or using VPN/proxy to hide your country is a permanent ban.</li>
       </ul>
 
       <h4>3. Deposits</h4>
       <ul>
-        <li>Deposit is done via our <b>Telegram payment desk</b> after creating a deposit request in the app.</li>
+        <li>Select Deposit in your wallet to open our <b>Telegram payment desk</b>.</li>
         <li>Deposit must be paid <b>from your own account only</b>. <b>Third-party payments are not accepted</b>.</li>
         <li><b>Fake / edited payment screenshots = permanent ID ban</b> and blacklist.</li>
         <li>Coins are credited after payment verification (usually within minutes).</li>
@@ -27,7 +27,7 @@ export default function TermsBody() {
       <h4>4. Withdrawals</h4>
       <ul>
         <li>Withdrawal is sent to the <b>same account / payment method you deposited from</b>.</li>
-        <li>Withdrawal requires your <b>withdrawal password</b>.</li>
+        <li>Select Withdraw in your wallet to open Telegram. Never send your <b>withdrawal password</b> in chat.</li>
         <li><b>Only ONE pending withdrawal at a time.</b> If one withdrawal is not approved yet, do NOT place another — it will be rejected.</li>
         <li>Fake withdrawal details = ban.</li>
       </ul>

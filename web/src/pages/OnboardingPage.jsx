@@ -32,7 +32,7 @@ export default function OnboardingPage() {
         {step === 2 && <StepTc onDone={async () => {
           setUser({...user,tcAccepted:true});
           toast('All set — enjoy the game!', 'ok');
-          nav(user.role === 'admin' || user.role === 'owner' ? '/panel' : '/');
+          nav(user.role === 'admin' || user.role === 'owner' ? '/panel' : '/wallet', { replace:true });
         }} />}
       </div>
 
@@ -88,7 +88,7 @@ function StepWPass({ onDone }) {
   return (
     <>
       <div className="modal-title" style={{ marginBottom: 8 }}><Icons.shield style={{ width: 18, height: 18, color: 'var(--gold)', verticalAlign: -4 }} /> Set Withdrawal Password</div>
-      <div className="sec-note">This password protects your <b>withdrawals</b>. You must enter it every time you request a withdrawal. Keep it different from your login password.</div>
+      <div className="sec-note">This password protects your <b>withdrawals</b>. Never send it on Telegram. Keep it different from your login password.</div>
       <div className="field"><label>Withdrawal password</label>
         <input type="password" value={p} onChange={(e) => setP(e.target.value)} placeholder="4+ characters (e.g. 4-digit PIN)" /></div>
       <div className="field"><label>Confirm withdrawal password</label>
