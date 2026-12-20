@@ -41,11 +41,12 @@ function requireRole(d, token, roles) {
 
 function matchView(d, m) {
   const state = db.matchState(m);
-  const bets = d.bets.filter((b) => b.matchId === m.id);
+  const records = d.bets.filter(b=>b.matchId===m.id);
+  const bets=records.filter(b=>b.status!=='cancelled');
   return {
     ...m, state,
     teamA: { ...m.teamA }, teamB: { ...m.teamB },
-    pool: bets.length, volume: bets.reduce((s, b) => s + b.amount, 0),
+    hasBets:records.length>0, pool: bets.length, volume: bets.reduce((s, b) => s + b.amount, 0),
     minBet: d.settings.min_bet, maxBet: d.settings.max_bet
   };
 }
@@ -75,7 +76,7 @@ function referralStats(d, code) {
   const ids = new Set(users.map((u) => u.id));
   const deposits = d.deposits.filter((x) => ids.has(x.userId) && x.status === 'approved').reduce((s, x) => s + x.amount, 0);
   const withdrawals = d.withdrawals.filter((x) => ids.has(x.userId) && x.status === 'approved').reduce((s, x) => s + x.amount, 0);
-  const volume = d.bets.filter((b) => ids.has(b.userId)).reduce((s, b) => s + b.amount, 0);
+  const volume = d.bets.filter((b) => b.status!=='cancelled' && ids.has(b.userId)).reduce((s, b) => s + b.amount, 0);
   return { code, users: users.length, deposits, withdrawals, net: +(deposits - withdrawals).toFixed(2), betVolume: volume };
 }
 
@@ -157,8 +158,30 @@ export async function mockApi(method, path, body, token) {
   if (m === 'bets') {
     if (method === 'GET') {
       const bets = d.bets.filter((b) => b.userId === me.id).sort((a, b) => b.createdAt - a.createdAt)
-        .map((b) => { const mt = d.matches.find((x) => x.id === b.matchId); return { ...b, matchTitle: mt ? mt.title : 'Unknown', teamA: mt?.teamA?.name, teamB: mt?.teamB?.name, result: mt?.result || null, state: mt ? db.matchState(mt) : 'settled' }; });
+        .map((b) => { const mt = d.matches.find((x) => x.id === b.matchId); return { ...b, endTime:mt?.endTime, visible:mt?.visible, matchTitle: mt ? mt.title : 'Unknown', teamA: mt?.teamA?.name, teamB: mt?.teamB?.name, result: mt?.result || null, state: mt ? db.matchState(mt) : 'settled' }; });
       return ok(bets);
+    }
+    if (method==='POST' && s1 && ['edit','cancel'].includes(s2)) {
+      const b=d.bets.find(x=>x.id===s1 && x.userId===me.id);
+      const mt=d.matches.find(x=>x.id===b?.matchId);
+      if (!b || b.status!=='pending' || !mt?.visible || mt.result || Date.now()>=mt.endTime)
+        return err(400,'Bet unavailable or betting closed');
+      if (B.previousSide!==b.side || B.previousAmount!==b.amount) return err(400,'Bet changed. Review the latest details.');
+      const cancel=s2==='cancel';
+      const amount=cancel?b.amount:B.amount;
+      const side=cancel?b.side:B.side;
+      if (!cancel && (!['A','B'].includes(side) || !Number.isFinite(amount) || amount!==+amount.toFixed(2) ||
+          amount<d.settings.min_bet || amount>d.settings.max_bet || (amount===b.amount && side===b.side)))
+        return err(400,'Check the new team and stake');
+      const delta=cancel?b.amount:+(b.amount-amount).toFixed(2);
+      if(me.balance+delta<0) return err(400,'Insufficient balance');
+      const note=cancel?'Cancelled · '+b.side:b.side+' ₹'+b.amount+' → '+side+' ₹'+amount;
+      if(cancel){ b.status='cancelled'; b.settledAt=Date.now(); }
+      else { b.amount=amount; b.side=side; }
+      db.txn(d,me,cancel?'refund':'bet_edit',delta,mt.title,note);
+      db.save(d);
+      db.audit(me.id,'bet.'+s2,b.id,note);
+      return ok({balance:me.balance,delta});
     }
     if (method === 'POST') {
       const mt = d.matches.find((x) => x.id === B.matchId && x.visible);
@@ -235,8 +258,8 @@ export async function mockApi(method, path, body, token) {
         pendingDeposits: d.deposits.filter((x) => x.status === 'pending').length,
         pendingWithdrawals: d.withdrawals.filter((x) => x.status === 'pending').length,
         openBets: d.bets.filter((b) => b.status === 'pending').length,
-        todayBets: d.bets.filter((b) => b.createdAt > dayAgo).length,
-        todayVolume: +d.bets.filter((b) => b.createdAt > dayAgo).reduce((s, b) => s + b.amount, 0).toFixed(2),
+        todayBets: d.bets.filter((b) => b.status!=='cancelled' && b.createdAt > dayAgo).length,
+        todayVolume: +d.bets.filter((b) => b.status!=='cancelled' && b.createdAt > dayAgo).reduce((s, b) => s + b.amount, 0).toFixed(2),
         totalDeposited: +users.reduce((s, u) => s + (u.totalDeposited || 0), 0).toFixed(2),
         totalWithdrawn: +users.reduce((s, u) => s + (u.totalWithdrawn || 0), 0).toFixed(2)
       });
@@ -419,7 +442,7 @@ export async function mockApi(method, path, body, token) {
       const users = d.users.filter((u) => u.role === 'user');
       const deposits = d.deposits.filter((x) => x.status === 'approved').reduce((s, x) => s + x.amount, 0);
       const withdrawals = d.withdrawals.filter((x) => x.status === 'approved').reduce((s, x) => s + x.amount, 0);
-      const betVolume = d.bets.reduce((s, b) => s + b.amount, 0);
+      const betVolume = d.bets.filter(b=>b.status!=='cancelled').reduce((s, b) => s + b.amount, 0);
       const payouts = d.txns.filter((t) => t.type === 'bet_win').reduce((s, t) => s + t.amount, 0);
       return ok({
         totalUsers: users.filter(u=>!u.archived).length, admins: d.users.filter((u) => u.role === 'admin').length,

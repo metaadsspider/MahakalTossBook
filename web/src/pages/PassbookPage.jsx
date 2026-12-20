@@ -7,7 +7,7 @@ import { money, dateStr } from '../lib/format';
 const TYPE_LABEL = {
   deposit: ['Deposit', 'gold'], bet_win: ['Bet Win', 'green'], bet_loss: ['Bet Lost', 'gray'],
   withdraw: ['Withdraw', 'red'], refund: ['Refund', 'blue'], adjustment: ['Adjustment', 'blue'],
-  bet: ['Bet Placed', 'red'], referral: ['Referral', 'green']
+  bet_edit: ['Bet Edited', 'gold'], bet: ['Bet Placed', 'red'], referral: ['Referral', 'green']
 };
 
 export default function PassbookPage() {

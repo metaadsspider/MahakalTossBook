@@ -174,7 +174,7 @@ function matchView(m, poolRow, s) {
     teamB: { name: m.team_b, logo: m.team_b_logo, grad: m.team_b_grad },
     endTime: m.end_time, settledAt: m.settled_at || (m.result ? m.end_time : null), rate: m.rate, result: m.result, createdAt: m.created_at,
     state: m.result ? 'settled' : now() >= m.end_time ? 'ended' : 'open',
-    pool: poolRow ? poolRow.c : 0, volume: poolRow ? poolRow.v : 0,
+    hasBets: !!poolRow?.records, pool: poolRow ? poolRow.c : 0, volume: poolRow ? poolRow.v : 0,
     minBet: +(s.min_bet || 10), maxBet: +(s.max_bet || 50000)
   };
 }
@@ -334,7 +334,8 @@ async function handle(request, env) {
 
   if (path === '/matches' && method === 'GET') {
     const s = await getSettings(env);
-    const rows = await env.DB.prepare(`SELECT m.*,max(b.settled_at) settled_at,count(b.id) c,coalesce(sum(b.amount),0) v FROM matches m
+    const rows = await env.DB.prepare(`SELECT m.*,max(b.settled_at) settled_at,count(b.id) records,count(b.id) FILTER(WHERE b.status!='cancelled') c,
+          coalesce(sum(b.amount) FILTER(WHERE b.status!='cancelled'),0) v FROM matches m
           LEFT JOIN bets b ON b.match_id=m.id WHERE m.visible=1 GROUP BY m.id ORDER BY m.end_time ASC`).all();
     const out = rows.results.map(m=>matchView(m,m,s));
     return ok(out, request, env);
@@ -342,14 +343,57 @@ async function handle(request, env) {
 
   if (path === '/bets' && method === 'GET') {
     const rows = await env.DB.prepare(
-      `SELECT b.*, m.title match_title, m.team_a, m.team_b, m.result FROM bets b JOIN matches m ON m.id = b.match_id WHERE b.user_id = ? ORDER BY b.created_at DESC`
+      `SELECT b.*, m.title match_title, m.team_a, m.team_b, m.result, m.end_time, m.visible FROM bets b JOIN matches m ON m.id = b.match_id WHERE b.user_id = ? ORDER BY b.created_at DESC`
     ).bind(me.id).all();
     return ok(rows.results.map((b) => ({
       id: b.id, matchId: b.match_id, side: b.side, amount: b.amount, rate: b.rate, status: b.status,
       createdAt: b.created_at, settledAt: b.settled_at, matchTitle: b.match_title,
-      teamA: b.team_a, teamB: b.team_b, result: b.result,
-      state: b.result ? 'settled' : 'open'
+      endTime:b.end_time, visible:!!b.visible, teamA: b.team_a, teamB: b.team_b, result: b.result,
+      state: b.result ? 'settled' : now()>=b.end_time ? 'ended' : 'open'
     })), request, env);
+  }
+
+  if (method==='POST' && seg.length===3 && seg[0]==='bets' && ['edit','cancel'].includes(seg[2])) {
+    const cancel=seg[2]==='cancel';
+    const previous=await env.DB.prepare(`SELECT b.*,m.title,m.team_a,m.team_b,m.end_time,m.result,m.visible
+      FROM bets b JOIN matches m ON m.id=b.match_id WHERE b.id=? AND b.user_id=?`).bind(seg[1],me.id).first();
+    if (!previous || previous.status!=='pending' || !previous.visible || previous.result || previous.end_time<=now())
+      return bad('Bet unavailable or betting closed',null,request,env);
+    if (body.previousSide!==previous.side || body.previousAmount!==previous.amount)
+      return bad('Bet changed. Review the latest details.',null,request,env);
+    const side=cancel?previous.side:body.side;
+    const amount=cancel?previous.amount:body.amount;
+    if (!cancel) {
+      const limits=await getSettings(env,['min_bet','max_bet']);
+      if (!['A','B'].includes(side)) return bad('Choose a team',null,request,env);
+      if (!validAmount(amount) || amount<+limits.min_bet || amount>+limits.max_bet)
+        return bad('Stake must be between ₹'+limits.min_bet+' and ₹'+limits.max_bet+' with at most two decimals',null,request,env);
+      if (amount===previous.amount && side===previous.side) return bad('No changes to save',null,request,env);
+    }
+    const delta=cancel?previous.amount:(Math.round(previous.amount*100)-Math.round(amount*100))/100;
+    const stamp=now(), tx=uid('t');
+    const team=pick=>pick==='A'?previous.team_a:previous.team_b;
+    const note=cancel?'Cancelled · '+team(side):team(previous.side)+' ₹'+previous.amount+' → '+team(side)+' ₹'+amount;
+    // The conditional ledger insert and all dependent writes run as one D1 batch.
+    // A stale form, simultaneous settlement or a second cancellation cannot issue a refund.
+    const [ledger]=await env.DB.batch([
+      env.DB.prepare(`INSERT INTO transactions(id,user_id,type,amount,balance_after,ref,note,created_at)
+        SELECT ?,u.id,?,?,round(u.balance+?,2),m.title,?,? FROM bets b
+        JOIN users u ON u.id=b.user_id JOIN matches m ON m.id=b.match_id
+        WHERE b.id=? AND u.id=? AND b.status='pending' AND b.side=? AND b.amount=?
+          AND u.balance>=? AND u.banned=0 AND m.visible=1 AND m.result IS NULL
+          AND m.end_time > (julianday('now')-2440587.5)*86400000 RETURNING balance_after`)
+        .bind(tx,cancel?'refund':'bet_edit',delta,delta,note,stamp,previous.id,me.id,previous.side,previous.amount,-delta),
+      env.DB.prepare(`UPDATE users SET balance=round(balance+?,2) WHERE id=? AND EXISTS(SELECT 1 FROM transactions WHERE id=?)`)
+        .bind(delta,me.id,tx),
+      env.DB.prepare(`UPDATE bets SET side=?,amount=?,status=?,settled_at=? WHERE id=? AND user_id=?
+        AND EXISTS(SELECT 1 FROM transactions WHERE id=?)`)
+        .bind(side,amount,cancel?'cancelled':'pending',cancel?stamp:null,previous.id,me.id,tx),
+      env.DB.prepare(`INSERT INTO audit_log(id,actor_id,action,target,details,created_at)
+        SELECT ?,?,?,?,?,? FROM transactions WHERE id=?`).bind(uid('a'),me.id,'bet.'+seg[2],previous.id,note,stamp,tx)
+    ]);
+    if (!ledger.results.length) return bad('Bet changed, betting closed or insufficient balance. Check your bets.',null,request,env);
+    return ok({balance:ledger.results[0].balance_after,delta},request,env);
   }
 
   if (path === '/bets' && method === 'POST') {
@@ -448,8 +492,8 @@ async function handle(request, env) {
         pendingDeposits: (await q("SELECT COUNT(*) c FROM deposits WHERE status = 'pending'")).c,
         pendingWithdrawals: (await q("SELECT COUNT(*) c FROM withdrawals WHERE status = 'pending'")).c,
         openBets: (await q("SELECT COUNT(*) c FROM bets WHERE status = 'pending'")).c,
-        todayBets: (await q('SELECT COUNT(*) c FROM bets WHERE created_at > ?', dayAgo)).c,
-        todayVolume: (await q('SELECT COALESCE(SUM(amount),0) s FROM bets WHERE created_at > ?', dayAgo)).s,
+        todayBets: (await q("SELECT COUNT(*) c FROM bets WHERE status<>'cancelled' AND created_at > ?", dayAgo)).c,
+        todayVolume: (await q("SELECT COALESCE(SUM(amount),0) s FROM bets WHERE status<>'cancelled' AND created_at > ?", dayAgo)).s,
         totalDeposited: (await q("SELECT COALESCE(SUM(total_deposited),0) s FROM users WHERE role='user'")).s,
         totalWithdrawn: (await q("SELECT COALESCE(SUM(total_withdrawn),0) s FROM users WHERE role='user'")).s
       }, request, env);
@@ -458,7 +502,8 @@ async function handle(request, env) {
     if (seg[1] === 'matches') {
       const s = await getSettings(env, ['min_bet', 'max_bet']);
       if (method === 'GET') {
-        const rows = await env.DB.prepare(`SELECT m.*,max(b.settled_at) settled_at,count(b.id) c,coalesce(sum(b.amount),0) v FROM matches m
+        const rows = await env.DB.prepare(`SELECT m.*,max(b.settled_at) settled_at,count(b.id) records,count(b.id) FILTER(WHERE b.status!='cancelled') c,
+          coalesce(sum(b.amount) FILTER(WHERE b.status!='cancelled'),0) v FROM matches m
           LEFT JOIN bets b ON b.match_id=m.id WHERE m.visible=1 GROUP BY m.id ORDER BY m.created_at DESC`).all();
         const out = rows.results.map(m=>matchView(m,m,s));
         return ok(out, request, env);
@@ -684,8 +729,8 @@ async function handle(request, env) {
         totalUserBalance: (await q("SELECT COALESCE(SUM(balance),0) s FROM users WHERE role = 'user'")).s,
         totalDeposits: (await q("SELECT COALESCE(SUM(amount),0) s FROM deposits WHERE status = 'approved'")).s,
         totalWithdrawals: (await q("SELECT COALESCE(SUM(amount),0) s FROM withdrawals WHERE status = 'approved'")).s,
-        betVolume: (await q('SELECT COALESCE(SUM(amount),0) s FROM bets')).s,
-        housePL: (await q("SELECT ROUND(COALESCE((SELECT SUM(amount) FROM bets),0)-COALESCE(SUM(amount),0),2) s FROM transactions WHERE type='bet_win'")).s,
+        betVolume: (await q("SELECT COALESCE(SUM(amount),0) s FROM bets WHERE status<>'cancelled'")).s,
+        housePL: (await q("SELECT ROUND(COALESCE((SELECT SUM(amount) FROM bets WHERE status<>'cancelled'),0)-COALESCE(SUM(amount),0),2) s FROM transactions WHERE type='bet_win'")).s,
         payouts: (await q("SELECT COALESCE(SUM(amount),0) s FROM transactions WHERE type = 'bet_win'")).s
       }, request, env);
     }
@@ -807,7 +852,7 @@ async function settleMatch(env, m, winner, actor) {
 
 async function referralRows(env,code=null) {
   const rows = await env.DB.prepare(`WITH totals AS (
-    SELECT user_id,sum(amount) volume FROM bets GROUP BY user_id
+    SELECT user_id,sum(amount) volume FROM bets WHERE status<>'cancelled' GROUP BY user_id
   ) SELECT c.code,c.label,c.user_id userId,c.created_at createdAt,count(u.id) users,
     coalesce(sum(u.total_deposited),0) deposits,coalesce(sum(u.total_withdrawn),0) withdrawals,
     coalesce(sum(t.volume),0) betVolume FROM referral_codes c

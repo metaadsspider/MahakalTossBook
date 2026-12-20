@@ -115,13 +115,13 @@ export default function MatchesTab() {
                       <td>
                         <div className="pactions">
                           {!m.result && <button className="btn btn-sm btn-green" onClick={() => setResultFor(m)}>Set Result</button>}
-                          {m.pool > 0 && <button className="btn btn-sm btn-dark" onClick={() => GET(`/admin/bets?matchId=${m.id}`) .then(list=>setBetsOf(list.map(b=>({...b,team:b.side==='A'?m.teamA.name:m.teamB.name})))).catch(e=>toast(e.message,'err'))}>Bets</button>}
-                          {!m.result && m.pool === 0 && <>
+                          {(m.hasBets || m.pool > 0) && <button className="btn btn-sm btn-dark" onClick={() => GET(`/admin/bets?matchId=${m.id}`) .then(list=>setBetsOf(list.map(b=>({...b,team:b.side==='A'?m.teamA.name:m.teamB.name})))).catch(e=>toast(e.message,'err'))}>Bets</button>}
+                          {!m.result && !m.hasBets && m.pool === 0 && <>
                             <button className="btn btn-sm" onClick={()=>setEditing(m)}>Edit</button>
                             <button className="btn btn-sm btn-dark" onClick={()=>setRemoval({match:m,permanent:false})}>Hide</button>
                             <button className="btn btn-sm btn-red" onClick={()=>setRemoval({match:m,permanent:true})}>Delete</button>
                           </>}
-                          {(m.result || m.pool > 0) && <span className="small muted">{m.result?'Settled':'Bets placed'} · Editing locked</span>}
+                          {(m.result || (m.hasBets || m.pool > 0)) && <span className="small muted">{m.result?'Settled':'Bets placed'} · Editing locked</span>}
                         </div>
                       </td>
                     </tr>
