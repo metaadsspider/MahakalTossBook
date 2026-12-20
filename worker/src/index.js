@@ -340,7 +340,9 @@ async function handle(request, env) {
 
   if (path === '/matches' && method === 'GET') {
     const s = await getSettings(env);
-    const rows = await env.DB.prepare(`SELECT m.*,max(b.settled_at) settled_at,count(b.id) records,count(b.id) FILTER(WHERE b.status!='cancelled') c,
+    const rows = await env.DB.prepare(`SELECT m.*,CASE WHEN m.result='VOID' THEN
+          (SELECT created_at FROM audit_log WHERE action='match.abandon' AND target=m.id LIMIT 1)
+          ELSE max(b.settled_at) END settled_at,count(b.id) records,count(b.id) FILTER(WHERE b.status!='cancelled') c,
           coalesce(sum(b.amount) FILTER(WHERE b.status!='cancelled'),0) v,
           coalesce(round(sum(b.amount) FILTER(WHERE b.user_id=? AND b.side='A' AND b.status!='cancelled'),2),0) mine_a,
           coalesce(round(sum(b.amount) FILTER(WHERE b.user_id=? AND b.side='B' AND b.status!='cancelled'),2),0) mine_b
@@ -360,38 +362,6 @@ async function handle(request, env) {
       endTime:b.end_time, visible:!!b.visible, teamA: b.team_a, teamB: b.team_b, result: b.result,
       state: b.result ? 'settled' : now()>=b.end_time ? 'ended' : 'open'
     })), request, env);
-  }
-
-  if (path==='/bets/cancel-all' && method==='POST') {
-    // Only refund the confirmed snapshot. Recheck user, price, side and cutoff at write time.
-    const items=body.bets;
-    if (!Array.isArray(items) || !items.length || items.some(x=>!x || typeof x.id!=='string' ||
-        !['A','B'].includes(x.side) || !validAmount(x.amount)) || new Set(items.map(x=>x.id)).size!==items.length)
-      return bad('Review your open bets and retry',null,request,env);
-    const prefix=uid('bulk')+'_', stamp=now(), pattern=prefix+'*';
-    const [ledger,,wallet]=await env.DB.batch([
-      env.DB.prepare(`INSERT INTO transactions(id,user_id,type,amount,balance_after,ref,note,created_at)
-        SELECT ?||b.id,b.user_id,'refund',b.amount,
-          round(u.balance+sum(b.amount) OVER (ORDER BY b.created_at,b.id),2),
-          m.title,'Cancelled · '||CASE b.side WHEN 'A' THEN m.team_a ELSE m.team_b END,?
-        FROM json_each(?) j JOIN bets b ON b.id=json_extract(j.value,'$.id')
-        JOIN users u ON u.id=b.user_id JOIN matches m ON m.id=b.match_id
-        WHERE u.id=? AND u.banned=0 AND b.status='pending' AND m.visible=1 AND m.result IS NULL
-          AND b.side=json_extract(j.value,'$.side') AND b.amount=json_extract(j.value,'$.amount')
-          AND m.end_time>(julianday('now')-2440587.5)*86400000
-        ORDER BY b.created_at,b.id RETURNING amount`).bind(prefix,stamp,JSON.stringify(items),me.id),
-      env.DB.prepare(`UPDATE bets SET status='cancelled',settled_at=? WHERE user_id=? AND status='pending'
-        AND EXISTS(SELECT 1 FROM transactions WHERE id=?||bets.id)`).bind(stamp,me.id,prefix),
-      env.DB.prepare(`UPDATE users SET balance=round(balance+(SELECT sum(amount) FROM transactions WHERE id GLOB ?),2)
-        WHERE id=? AND EXISTS(SELECT 1 FROM transactions WHERE id GLOB ?) RETURNING balance`).bind(pattern,me.id,pattern),
-      env.DB.prepare(`INSERT INTO audit_log(id,actor_id,action,target,details,created_at)
-        SELECT 'a_'||id,user_id,'bet.cancel',substr(id,?),note||' · '||amount,? FROM transactions WHERE id GLOB ?`)
-        .bind(prefix.length+1,stamp,pattern)
-    ]);
-    const count=ledger.results.length;
-    if (!count) return bad('No matching bets are still open. Review your bets.',null,request,env);
-    const refund=ledger.results.reduce((n,t)=>n+Math.round(t.amount*100),0)/100;
-    return ok({count,refund,skipped:items.length-count,balance:wallet.results[0].balance},request,env);
   }
 
   if (method==='POST' && seg.length===3 && seg[0]==='bets' && ['edit','cancel'].includes(seg[2])) {
@@ -592,6 +562,12 @@ async function handle(request, env) {
         ]);
         if (!changed.meta.changes) return conflict();
         return ok(deleting?{deleted:true}:{hidden:true},request,env);
+      }
+      if (method==='POST' && seg.length===4 && seg[3]==='abandon') {
+        if (body.noToss!==true) return bad('Confirm that no toss took place',null,request,env);
+        const summary=await abandonMatch(env,seg[2],me.id);
+        if (!summary) return bad('Match unavailable, already settled or abandoned',null,request,env);
+        return ok(summary,request,env);
       }
       if (method === 'POST' && seg[2] && seg[3] === 'result') {
         const m = await env.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(seg[2]).first();
@@ -913,6 +889,34 @@ async function handle(request, env) {
 }
 
 /* ---------------- settlement engine ---------------- */
+// One atomic batch claims the fixture, posts one refund per pending stake,
+// and closes the bets. The unique audit marker gates all dependent writes.
+async function abandonMatch(env,id,actor) {
+  const stamp=now(), marker=uid('a');
+  const eligible=`match_id=? AND status='pending' AND EXISTS(SELECT 1 FROM audit_log WHERE id=?)`;
+  const [claim,,summary]=await env.DB.batch([
+    env.DB.prepare(`INSERT INTO audit_log(id,actor_id,action,target,details,created_at)
+      SELECT ?,?,'match.abandon',m.id,m.title||' · No toss · '||count(b.id)||' refunds · ₹'||round(coalesce(sum(b.amount),0),2),?
+      FROM matches m LEFT JOIN bets b ON b.match_id=m.id AND b.status='pending'
+      WHERE m.id=? AND m.visible=1 AND m.result IS NULL GROUP BY m.id`).bind(marker,actor,stamp,id),
+    env.DB.prepare(`UPDATE matches SET result='VOID' WHERE id=? AND EXISTS(SELECT 1 FROM audit_log WHERE id=?)`).bind(id,marker),
+    env.DB.prepare(`SELECT count(*) n,round(coalesce(sum(amount),0),2) refund FROM bets WHERE ${eligible}`).bind(id,marker),
+    env.DB.prepare(`WITH pending AS (SELECT * FROM bets WHERE ${eligible})
+      INSERT INTO transactions(id,user_id,type,amount,balance_after,ref,note,created_at)
+      SELECT 'void_'||b.id,b.user_id,'refund',b.amount,
+        round(u.balance+sum(b.amount) OVER(PARTITION BY b.user_id ORDER BY b.created_at,b.id),2),
+        m.title,'Abandoned · No toss · '||CASE b.side WHEN 'A' THEN m.team_a ELSE m.team_b END,?
+      FROM pending b JOIN matches m ON m.id=b.match_id JOIN users u ON u.id=b.user_id
+      ORDER BY b.created_at,b.id`).bind(id,marker,stamp),
+    env.DB.prepare(`WITH credits AS (SELECT user_id,sum(amount) total FROM bets WHERE ${eligible} GROUP BY user_id)
+      UPDATE users SET balance=round(balance+credits.total,2) FROM credits WHERE users.id=credits.user_id`).bind(id,marker),
+    env.DB.prepare(`UPDATE bets SET status='cancelled',settled_at=? WHERE ${eligible}`).bind(stamp,id,marker)
+  ]);
+  if (!claim.meta.changes) return null;
+  const {n,refund}=summary.results[0];
+  return {abandoned:true,count:n,refund};
+}
+
 async function settleMatch(env, m, winner, actor) {
   const stamp = now();
   const pending = "match_id=? AND status='pending' AND EXISTS(SELECT 1 FROM matches WHERE id=? AND result IS NULL)";

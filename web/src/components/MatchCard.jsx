@@ -39,7 +39,7 @@ export default function MatchCard({ now, match, onBet, bellOn, onBell }) {
           {state === 'open'
             ? `${pad(t.h)}H ${pad(t.m)}M ${pad(t.s)}S`
             : state === 'ended' ? 'TOSSED — SOON'
-            : 'RESULT OUT'}
+            : match.result==='VOID'?'ABANDONED':'RESULT OUT'}
         </div>
         <div className="mc-right">
           {match.badge === 'popular' && <span className="badge-pop">🔥 Popular</span>}
@@ -98,7 +98,9 @@ export default function MatchCard({ now, match, onBet, bellOn, onBell }) {
         </div>
       </div>
 
-      {state === 'settled' ? (
+      {match.result==='VOID' ? (
+        <div className="result-strip">No toss · All pending bets refunded</div>
+      ) : state === 'settled' ? (
         <>
           <div className="result-strip">🏆 {winnerName} WON THE TOSS — BETS SETTLED @ {match.rate}</div>
           <button className="btn" disabled style={{ marginTop: 10 }}>Betting Closed</button>

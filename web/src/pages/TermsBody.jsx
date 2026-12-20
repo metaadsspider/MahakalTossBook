@@ -39,6 +39,7 @@ export default function TermsBody() {
         <li>In Bets, you can change the team or stake, or cancel a pending bet. The server must accept your change before betting closes and before a result is recorded. Edits adjust your wallet by the difference at the original rate. Cancellation refunds the full stake.</li>
         <li>If you <b>win</b>: payout is credited automatically at the listed <b>TOSS RATE (default 95)</b> — e.g. bet 100 at rate 95 → 195 credited to your wallet.</li>
         <li>If you <b>lose</b>: the stake amount stays cut from your wallet.</li>
+        <li>If a match is abandoned without a toss, all pending stakes on that match are refunded to the players’ wallets.</li>
         <li>All pending bets settle <b>automatically</b> when the official toss result is entered. Settlement is final.</li>
       </ul>
 

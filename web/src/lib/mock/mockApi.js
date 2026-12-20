@@ -172,25 +172,6 @@ export async function mockApi(method, path, body, token) {
         .map((b) => { const mt = d.matches.find((x) => x.id === b.matchId); return { ...b, endTime:mt?.endTime, visible:mt?.visible, matchTitle: mt ? mt.title : 'Unknown', teamA: mt?.teamA?.name, teamB: mt?.teamB?.name, result: mt?.result || null, state: mt ? db.matchState(mt) : 'settled' }; });
       return ok(bets);
     }
-    if (method==='POST' && s1==='cancel-all') {
-      if (!Array.isArray(B.bets) || !B.bets.length || new Set(B.bets.map(x=>x.id)).size!==B.bets.length) return err(400,'Invalid bets');
-      const stamp=Date.now(),changed=[];
-      let cents=0;
-      for(const item of B.bets) {
-        const b=d.bets.find(x=>x.userId===me.id && x.id===item.id);
-        const mt=d.matches.find(x=>x.id===b?.matchId);
-        if (!b || b.status!=='pending' || b.side!==item.side || b.amount!==item.amount ||
-            !mt?.visible || mt.result || mt.endTime<=stamp) continue;
-        b.status='cancelled'; b.settledAt=stamp;
-        db.txn(d,me,'refund',b.amount,mt.title,'Cancelled · '+mt['team'+b.side].name);
-        cents+=Math.round(b.amount*100);
-        changed.push(b);
-      }
-      if (!changed.length) return err(400,'No matching bets are still open. Review your bets.');
-      db.save(d);
-      for (const b of changed) db.audit(me.id,'bet.cancel',b.id,String(b.amount));
-      return ok({count:changed.length,refund:cents/100,skipped:B.bets.length-changed.length,balance:me.balance});
-    }
     if (method==='POST' && s1 && ['edit','cancel'].includes(s2)) {
       const b=d.bets.find(x=>x.id===s1 && x.userId===me.id);
       const mt=d.matches.find(x=>x.id===b?.matchId);
@@ -326,6 +307,23 @@ export async function mockApi(method, path, body, token) {
         else current.visible=false;
         db.save(d); db.audit(me.id,deleting?'match.delete':'match.hide',s2,current.title);
         return ok(deleting?{deleted:true}:{hidden:true});
+      }
+      if (method==='POST' && s2 && s3==='abandon') {
+        const mt=d.matches.find(x=>x.id===s2 && x.visible);
+        if (!mt || mt.result || B.noToss!==true) return err(400,'Match unavailable or already decided');
+        const pending=d.bets.filter(b=>b.matchId===s2 && b.status==='pending');
+        mt.result='VOID'; mt.settledAt=Date.now();
+        let cents=0;
+        for (const b of pending) {
+          const player=fullUser(d,b.userId);
+          if(!player) return err(400,'Missing player');
+          db.txn(d,player,'refund',b.amount,mt.title,'Abandoned · No toss · '+mt['team'+b.side].name);
+          b.status='cancelled'; b.settledAt=mt.settledAt;
+          cents+=Math.round(b.amount*100);
+        }
+        db.save(d);
+        db.audit(me.id,'match.abandon',s2,mt.title+' · No toss · '+pending.length+' refunds · ₹'+cents/100);
+        return ok({abandoned:true,count:pending.length,refund:cents/100});
       }
       if (method === 'POST' && s2 && s3 === 'result') {
         const mt = d.matches.find((x) => x.id === s2);

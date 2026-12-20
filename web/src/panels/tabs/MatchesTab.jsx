@@ -56,6 +56,7 @@ export default function MatchesTab() {
   const [editing,setEditing] = useState(null);
   const [removal,setRemoval] = useState(null);
   const [deleting,setDeleting] = useState(false);
+  const [abandon,setAbandon]=useState(null);
   const [resultFor, setResultFor] = useState(null);
   const [betsOf, setBetsOf] = useState(null);
 
@@ -108,7 +109,8 @@ export default function MatchesTab() {
                       <td data-label="Rate"><b className="gold">{m.rate}</b></td>
                       <td data-label="Pool">{m.pool} / {money(m.volume)}</td>
                       <td data-label="Status">
-                        {m.result ? <span className="chip green">Settled ({m.result === 'A' ? 'A won' : 'B won'})</span>
+                         {m.result==='VOID' ? <span className="chip gray">Abandoned · No toss</span>
+                          : m.result ? <span className="chip green">Settled ({m.result === 'A' ? 'A won' : 'B won'})</span>
                           : m.state==='ended' || now >= m.endTime ? <span className="chip gray">Waiting result</span>
                           : <span className="chip gold">Open</span>}
                       </td>
@@ -116,12 +118,14 @@ export default function MatchesTab() {
                         <div className="pactions">
                           {!m.result && <button className="btn btn-sm btn-green" onClick={() => setResultFor(m)}>Set Result</button>}
                           {(m.hasBets || m.pool > 0) && <button className="btn btn-sm btn-dark" onClick={() => GET(`/admin/bets?matchId=${m.id}`) .then(list=>setBetsOf(list.map(b=>({...b,team:b.side==='A'?m.teamA.name:m.teamB.name})))).catch(e=>toast(e.message,'err'))}>Bets</button>}
+                          {!m.result && <button className="btn btn-sm btn-red" onClick={()=>setAbandon(m)}>Cancel All Bets</button>}
                           {!m.result && !m.hasBets && m.pool === 0 && <>
                             <button className="btn btn-sm" onClick={()=>setEditing(m)}>Edit</button>
                             <button className="btn btn-sm btn-dark" onClick={()=>setRemoval({match:m,permanent:false})}>Hide</button>
                             <button className="btn btn-sm btn-red" onClick={()=>setRemoval({match:m,permanent:true})}>Delete</button>
                           </>}
-                          {(m.result || (m.hasBets || m.pool > 0)) && <span className="small muted">{m.result?'Settled':'Bets placed'} · Editing locked</span>}
+                          {m.result==='VOID' && <span className="small muted">Refunds complete</span>}
+                          {m.result!=='VOID' && (m.result || m.hasBets || m.pool>0) && <span className="small muted">{m.result?'Settled':'Bets placed'} · Editing locked</span>}
                         </div>
                       </td>
                     </tr>
@@ -133,6 +137,7 @@ export default function MatchesTab() {
       ))}
 
       {(creating || editing) && <MatchModal match={editing} onClose={()=>{setCreating(false);setEditing(null);}} onDone={load} />}
+      {abandon && <AbandonModal match={abandon} close={()=>setAbandon(null)} reload={load}/>}
       {removal && <Modal title={removal.permanent?'Delete match?':'Hide match?'} onClose={()=>!deleting && setRemoval(null)}>
         <b>{removal.match.title}</b>
         <p>{removal.match.teamA.name} vs {removal.match.teamB.name} · {endLabel.format(removal.match.endTime)} IST</p>
@@ -262,4 +267,34 @@ function MatchModal({ match, onClose, onDone }) {
       <button className="btn" onClick={submit} disabled={busy}>{busy ? 'Saving…' : match ? 'Save changes' : 'Create Match'}</button>
     </Modal>
   );
+}
+
+function AbandonModal({match,close,reload}) {
+  const [confirmed,setConfirmed]=useState(false);
+  const [busy,setBusy]=useState(false);
+  async function submit() {
+    if(!confirmed || busy) return;
+    setBusy(true);
+    try {
+      const result=await POST('/admin/matches/'+match.id+'/abandon',{noToss:true});
+      toast('Match abandoned · '+result.count+' bets refunded · '+money(result.refund),'ok');
+    } catch(e) { toast(e.message,'err'); }
+    finally { reload();close(); }
+  }
+  return <Modal title="Cancel all bets for this match?" onClose={()=>{if(!busy)close();}}>
+    <div className="request-preview">
+      <b className="gold">{match.title}</b>
+      <div>{match.teamA.name} vs {match.teamB.name}</div>
+      <div className="small muted">{endLabel.format(match.endTime)} IST</div>
+      <div className="mt8">{match.pool} pending · Estimated refund <b>{money(match.volume)}</b></div>
+    </div>
+    <p className="sec-note">This permanently closes this match without a winner. Every player gets the full stake back for each bet still pending at confirmation. The final total may change.</p>
+    <label className="verified"><input type="checkbox" disabled={busy} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
+      I confirm this match was abandoned without a toss.
+    </label>
+    <div className="row2">
+      <button className="btn btn-dark" disabled={busy} onClick={close}>Go back</button>
+      <button className="btn btn-red" disabled={!confirmed || busy} onClick={submit}>{busy?'Refunding…':'Abandon & refund'}</button>
+    </div>
+  </Modal>;
 }
