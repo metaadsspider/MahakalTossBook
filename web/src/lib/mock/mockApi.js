@@ -161,7 +161,7 @@ export async function mockApi(method, path, body, token) {
       return ok(bets);
     }
     if (method === 'POST') {
-      const mt = d.matches.find((x) => x.id === B.matchId);
+      const mt = d.matches.find((x) => x.id === B.matchId && x.visible);
       if (!mt) return err(404, 'Match not found');
       if (db.matchState(mt) !== 'open') return err(400, 'Betting closed for this match (toss time reached)');
       const amount = num(B.amount);
@@ -243,22 +243,36 @@ export async function mockApi(method, path, body, token) {
     }
 
     if (s1 === 'matches') {
-      if (method === 'GET') return ok(d.matches.map((x) => matchView(d, x)).sort((a, b) => b.createdAt - a.createdAt));
-      if (method === 'POST' && !s2) {
+      if (method === 'GET') return ok(d.matches.filter(x=>x.visible).map((x) => matchView(d, x)).sort((a, b) => b.createdAt - a.createdAt));
+      const edit = method==='PUT' && s2 && !s3;
+      const current=d.matches.find(x=>x.id===s2 && x.visible);
+      if ((edit || method==='DELETE') && (!current || current.result || d.bets.some(b=>b.matchId===s2)))
+        return err(400,'Match changed, has bets or is settled. Refresh the list.');
+      if (edit || (method === 'POST' && !s2)) {
+        const rate=Number(B.rate??95);
+        if (!Number.isFinite(rate) || rate<50 || rate>200 || rate!==+rate.toFixed(2)) return err(400,'Rate must be between 50 and 200');
+        for(const k of ['title','teamA','teamB']) B[k]=String(B[k]||'').trim().slice(0,k==='title'?60:40);
+        if (B.teamA.toUpperCase()===B.teamB.toUpperCase()) return err(400,'Choose different teams');
         const end = new Date(B.endTime).getTime();
         if (!B.title || !B.teamA || !B.teamB || !end) return err(400, 'Fill title, both teams and end time');
         if (end < Date.now()) return err(400, 'End time must be in the future');
         const mt = db.newMatch({ title: B.title.toUpperCase(), badge: B.badge || '', teamA: B.teamA.toUpperCase(), logoA: B.logoA || '', gradA: B.gradA, teamB: B.teamB.toUpperCase(), logoB: B.logoB || '', gradB: B.gradB, endTime: end, rate: num(B.rate) || 95 });
+        if (edit) {
+          mt.createdAt=current.createdAt;
+          d.matches[d.matches.indexOf(current)]=mt;
+          db.save(d); db.audit(me.id,'match.edit',s2,mt.title);
+          return ok({id:mt.id});
+        }
         d.matches.unshift(mt); db.save(d);
         db.audit(me.id, 'match.create', mt.title, `A=${B.teamA} B=${B.teamB} rate=${mt.rate}`);
         return ok(matchView(d, mt));
       }
-      if (method === 'DELETE' && s2) {
-        const mt = d.matches.find((x) => x.id === s2);
-        if (!mt) return err(404, 'Match not found');
-        if (d.bets.some((b) => b.matchId === mt.id && b.status === 'pending')) return err(400, 'Match has pending bets. Set the result instead.');
-        mt.visible = false; db.save(d); db.audit(me.id, 'match.hide', mt.title, '');
-        return ok({ hidden: true });
+      if (method==='DELETE' && s2 && !s3) {
+        const deleting=query.permanent==='1';
+        if (deleting) d.matches.splice(d.matches.indexOf(current),1);
+        else current.visible=false;
+        db.save(d); db.audit(me.id,deleting?'match.delete':'match.hide',s2,current.title);
+        return ok(deleting?{deleted:true}:{hidden:true});
       }
       if (method === 'POST' && s2 && s3 === 'result') {
         const mt = d.matches.find((x) => x.id === s2);

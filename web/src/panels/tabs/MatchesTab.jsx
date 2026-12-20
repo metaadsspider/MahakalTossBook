@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { GET, POST, DEL } from '../../lib/api';
+import { GET, POST, PUT, DEL } from '../../lib/api';
 import { Modal, toast, Icons, TeamLogo } from '../../components/ui';
 import { money, toLocalInput, dateStr } from '../../lib/format';
 
@@ -10,6 +10,9 @@ const GRADS = [
 export default function MatchesTab() {
   const [matches, setMatches] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [editing,setEditing] = useState(null);
+  const [removal,setRemoval] = useState(null);
+  const [deleting,setDeleting] = useState(false);
   const [resultFor, setResultFor] = useState(null);
   const [betsOf, setBetsOf] = useState(null);
 
@@ -63,7 +66,12 @@ export default function MatchesTab() {
                     <div className="pactions">
                       {!m.result && <button className="btn btn-sm btn-green" onClick={() => setResultFor(m)}>Set Result</button>}
                       {m.pool > 0 && <button className="btn btn-sm btn-dark" onClick={() => GET(`/admin/bets?matchId=${m.id}`) .then(list=>setBetsOf(list.map(b=>({...b,team:b.side==='A'?m.teamA.name:m.teamB.name})))).catch(e=>toast(e.message,'err'))}>Bets</button>}
-                      {!m.result && m.pool === 0 && <button className="btn btn-sm btn-red" onClick={() => DEL(`/admin/matches/${m.id}`).then(() => { toast('Match hidden', 'ok'); load(); }).catch((e) => toast(e.message, 'err'))}>Hide</button>}
+                      {!m.result && m.pool === 0 && <>
+                        <button className="btn btn-sm" onClick={()=>setEditing(m)}>Edit</button>
+                        <button className="btn btn-sm btn-dark" onClick={()=>setRemoval({match:m,permanent:false})}>Hide</button>
+                        <button className="btn btn-sm btn-red" onClick={()=>setRemoval({match:m,permanent:true})}>Delete</button>
+                      </>}
+                      {(m.result || m.pool > 0) && <span className="small muted">{m.result?'Settled':'Bets placed'} · Editing locked</span>}
                     </div>
                   </td>
                 </tr>
@@ -74,7 +82,23 @@ export default function MatchesTab() {
         </div>
       )}
 
-      {creating && <NewMatchModal onClose={() => setCreating(false)} onDone={load} />}
+      {(creating || editing) && <MatchModal match={editing} onClose={()=>{setCreating(false);setEditing(null);}} onDone={load} />}
+      {removal && <Modal title={removal.permanent?'Delete match?':'Hide match?'} onClose={()=>!deleting && setRemoval(null)}>
+        <b>{removal.match.title}</b>
+        <p>{removal.match.teamA.name} vs {removal.match.teamB.name} · {dateStr(removal.match.endTime)}</p>
+        <p className="sec-note">{removal.permanent?'This permanently deletes the match. You cannot undo this.':'This removes the match from both lists and keeps its database record.'}</p>
+        <div className="row2 mt14">
+          <button className="btn btn-dark" disabled={deleting} onClick={()=>setRemoval(null)}>Cancel</button>
+          <button className="btn btn-red" disabled={deleting} onClick={async ()=>{
+            setDeleting(true);
+            try {
+              const res=await DEL('/admin/matches/'+removal.match.id+(removal.permanent?'?permanent=1':''));
+              toast(res.deleted?'Match deleted':'Match hidden','ok');
+            } catch(e) { toast(e.message,'err'); }
+            finally { setDeleting(false);setRemoval(null);load(); }
+          }}>{deleting?'Saving…':removal.permanent?'Delete match':'Hide match'}</button>
+        </div>
+      </Modal>}
       {resultFor && (
         <Modal title={'Set Toss Result — ' + resultFor.title} onClose={() => setResultFor(null)}>
           <div className="sec-note">Who won the toss? All pending bets settle <b>automatically</b> at rate {resultFor.rate}.</div>
@@ -127,8 +151,12 @@ export default function MatchesTab() {
 
 const timeAgoStr = (ts) => new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 
-function NewMatchModal({ onClose, onDone }) {
-  const [f, setF] = useState({
+function MatchModal({ match, onClose, onDone }) {
+  const [f, setF] = useState(match ? {
+    title:match.title, badge:match.badge, rate:match.rate, endTime:toLocalInput(match.endTime),
+    teamA:match.teamA.name, logoA:match.teamA.logo||'', gradA:match.teamA.grad,
+    teamB:match.teamB.name, logoB:match.teamB.logo||'', gradB:match.teamB.grad
+  } : {
     title: '', teamA: '', logoA: '', gradA: 'blue', teamB: '', logoB: '', gradB: 'red',
     rate: 95, badge: '', endTime: toLocalInput(Date.now() + 90 * 60000)
   });
@@ -138,13 +166,16 @@ function NewMatchModal({ onClose, onDone }) {
   const submit = async () => {
     setBusy(true);
     try {
-      await POST('/admin/matches', { ...f, endTime: new Date(f.endTime).getTime() });
-      toast('Match created', 'ok'); onDone(); onClose();
+      const endTime=match && f.endTime===toLocalInput(match.endTime)?match.endTime:new Date(f.endTime).getTime();
+      const data={...f,endTime};
+      if (match) await PUT('/admin/matches/'+match.id,data);
+      else await POST('/admin/matches',data);
+      toast(match?'Match updated':'Match created', 'ok'); onDone(); onClose();
     } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
 
   return (
-    <Modal title="Create Toss Match" onClose={onClose}>
+    <Modal title={match?'Edit Toss Match':'Create Toss Match'} onClose={()=>!busy && onClose()}>
       <div className="field"><label>Match title</label>
         <input value={f.title} onChange={set('title')} placeholder="THAILAND T20 2K26" /></div>
       <div className="row2">
@@ -177,7 +208,7 @@ function NewMatchModal({ onClose, onDone }) {
           <option value="popular">🔥 Popular</option>
           <option value="live_soon">⭐ Live Soon</option>
         </select></div>
-      <button className="btn" onClick={submit} disabled={busy}>{busy ? 'Creating…' : 'Create Match'}</button>
+      <button className="btn" onClick={submit} disabled={busy}>{busy ? 'Saving…' : match ? 'Save changes' : 'Create Match'}</button>
     </Modal>
   );
 }

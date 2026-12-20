@@ -463,7 +463,10 @@ async function handle(request, env) {
         const out = rows.results.map(m=>matchView(m,m,s));
         return ok(out, request, env);
       }
-      if (method === 'POST' && !seg[2]) {
+      const editing = method === 'PUT' && seg.length === 3;
+      const unlocked = 'id=? AND visible=1 AND result IS NULL AND NOT EXISTS(SELECT 1 FROM bets WHERE match_id=matches.id)';
+      const conflict = () => bad('Match changed, has bets or is settled. Refresh the list.',null,request,env);
+      if (editing || (method === 'POST' && !seg[2])) {
         const title = String(body.title || '').trim().toUpperCase().slice(0, 60);
         const teamA = String(body.teamA || '').trim().toUpperCase().slice(0, 40);
         const teamB = String(body.teamB || '').trim().toUpperCase().slice(0, 40);
@@ -474,17 +477,35 @@ async function handle(request, env) {
         if (!validAmount(rate) || rate < 50 || rate > 200) return bad('Rate must be between 50 and 200',null,request,env);
         if (teamA === teamB) return bad('Choose different teams',null,request,env);
         const id = uid('m');
-        await env.DB.prepare(
-          'INSERT INTO matches (id, title, sport, badge, team_a, team_a_logo, team_a_grad, team_b, team_b_logo, team_b_grad, end_time, rate, visible, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)'
-        ).bind(id, title, 'CRICKET', body.badge === 'popular' || body.badge === 'live_soon' ? body.badge : '', teamA, String(body.logoA || '').slice(0, 300), body.gradA || 'blue', teamB, String(body.logoB || '').slice(0, 300), body.gradB || 'red', end, rate, now()).run();
+        const colors = ['blue','red','maroon','purple','green','gold'];
+        const values = [title,['popular','live_soon'].includes(body.badge)?body.badge:'',
+          teamA,String(body.logoA||'').slice(0,300),colors.includes(body.gradA)?body.gradA:'blue',
+          teamB,String(body.logoB||'').slice(0,300),colors.includes(body.gradB)?body.gradB:'red',end,rate];
+        if (editing) {
+          // Rotate the ID so stale bet slips and old result dialogs cannot target the revised fixture.
+          const [updated] = await env.DB.batch([
+            env.DB.prepare(`UPDATE matches SET id=?,title=?,badge=?,team_a=?,team_a_logo=?,team_a_grad=?,
+              team_b=?,team_b_logo=?,team_b_grad=?,end_time=?,rate=? WHERE ${unlocked}`).bind(id,...values,seg[2]),
+            env.DB.prepare(`INSERT INTO audit_log(id,actor_id,action,target,details,created_at)
+              SELECT ?,?,'match.edit',?,?,? WHERE changes()=1`).bind(uid('a'),me.id,seg[2],JSON.stringify({id,title,teamA,teamB,end,rate}),now())
+          ]);
+          if (!updated.meta.changes) return conflict();
+          return ok({id},request,env);
+        }
+        await env.DB.prepare(`INSERT INTO matches (id,title,badge,team_a,team_a_logo,team_a_grad,team_b,team_b_logo,team_b_grad,end_time,rate,sport,visible,created_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,'CRICKET',1,?)`).bind(id,...values,now()).run();
         await audit(env, me.id, 'match.create', title, `A=${teamA} B=${teamB} rate=${rate}`);
         return ok({ id }, request, env);
       }
-      if (method === 'DELETE' && seg[2]) {
-        const hidden = await env.DB.prepare("UPDATE matches SET visible=0 WHERE id=? AND visible=1 AND NOT EXISTS(SELECT 1 FROM bets WHERE match_id=? AND status='pending')").bind(seg[2],seg[2]).run();
-        if (!hidden.meta.changes) return bad('Match unavailable or has pending bets',null,request,env);
-        await audit(env, me.id, 'match.hide', seg[2], '');
-        return ok({ hidden: true }, request, env);
+      if (method === 'DELETE' && seg.length === 3) {
+        const deleting = query.permanent === '1';
+        const [changed] = await env.DB.batch([
+          env.DB.prepare((deleting?'DELETE FROM matches WHERE ':'UPDATE matches SET visible=0 WHERE ')+unlocked).bind(seg[2]),
+          env.DB.prepare(`INSERT INTO audit_log(id,actor_id,action,target,details,created_at)
+            SELECT ?,?,?,?,'',? WHERE changes()=1`).bind(uid('a'),me.id,deleting?'match.delete':'match.hide',seg[2],now())
+        ]);
+        if (!changed.meta.changes) return conflict();
+        return ok(deleting?{deleted:true}:{hidden:true},request,env);
       }
       if (method === 'POST' && seg[2] && seg[3] === 'result') {
         const m = await env.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(seg[2]).first();
@@ -776,7 +797,7 @@ async function settleMatch(env, m, winner, actor) {
       SELECT user_id,sum(round(amount*(100+rate))/100.0) total FROM bets WHERE ${pending} AND side=? GROUP BY user_id
     ) UPDATE users SET balance=round(balance+credits.total,2) FROM credits WHERE users.id=credits.user_id`).bind(m.id,m.id,winner),
     env.DB.prepare(`UPDATE bets SET status=CASE WHEN side=? THEN 'won' ELSE 'lost' END,settled_at=? WHERE ${pending}`).bind(winner,stamp,m.id,m.id),
-    env.DB.prepare('UPDATE matches SET result=? WHERE id=? AND result IS NULL').bind(winner,m.id),
+    env.DB.prepare('UPDATE matches SET result=? WHERE id=? AND visible=1 AND result IS NULL').bind(winner,m.id),
     env.DB.prepare("INSERT INTO audit_log SELECT ?,?,'match.result',?,?,? WHERE changes()=1").bind(uid('a'),actor,m.title,'winner='+winner,stamp)
   ]);
   if (!result.meta.changes) return null;
