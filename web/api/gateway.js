@@ -5,6 +5,7 @@ const reply = (status,error) => Response.json({ok:false,error}, {
 });
 
 export async function POST(request) {
+  const started=Date.now();
   try {
     const key = process.env.GATEWAY_SECRET;
     const origin = process.env.WORKER_ORIGIN?.trim();
@@ -35,7 +36,8 @@ export async function POST(request) {
     if (!upstream.headers.get('content-type')?.includes('application/json')) return reply(502,'Service unavailable');
     const result=await upstream.json();
     if (typeof result?.ok!=='boolean') return reply(502,'Service unavailable');
-    return Response.json(result,{status:upstream.status,headers:{'Cache-Control':'private, no-store'}});
+    const serverMs=Date.now();
+    return Response.json({...result,serverMs,processingMs:serverMs-started},{status:upstream.status,headers:{'Cache-Control':'private, no-store'}});
   } catch (e) {
     return e instanceof SyntaxError ? reply(400,'Invalid JSON') : reply(502,'Service unavailable');
   }

@@ -1,3 +1,4 @@
+import {serverNow} from '../../lib/clock';
 import React, { useEffect, useState, useCallback } from 'react';
 import { GET, POST, PUT, DEL } from '../../lib/api';
 import { Modal, toast, Icons, TeamLogo } from '../../components/ui';
@@ -34,25 +35,23 @@ const GRADS = [
 ];
 
 export default function MatchesTab() {
-  const [today,setToday] = useState(()=>dayOf(Date.now()));
-  useEffect(()=>{
-    let timer;
-    function syncDay() {
-      clearTimeout(timer);
-      const now=Date.now();
-      setToday(dayOf(now));
-      timer=setTimeout(syncDay,DAY-((now+IST)%DAY)+20);
-    }
-    syncDay();
-    window.addEventListener('focus',syncDay);
-    document.addEventListener('visibilitychange',syncDay);
-    return ()=>{
-      clearTimeout(timer);
-      window.removeEventListener('focus',syncDay);
-      document.removeEventListener('visibilitychange',syncDay);
-    };
-  },[]);
   const [matches, setMatches] = useState(null);
+  const [now,setNow] = useState(serverNow);
+  const today=dayOf(now);
+  useEffect(()=>{
+    // Render the table only when the day, sync state or a closing time changes.
+    function tick() {
+      const next=serverNow();
+      setNow(previous=>{
+        if (!Number.isFinite(next) || !Number.isFinite(previous) || dayOf(previous)!==dayOf(next)) return next;
+        const changed=matches?.some(m=>!m.result && (previous<m.endTime)!==(next<m.endTime));
+        return changed ? next : previous;
+      });
+    }
+    tick();
+    const timer=setInterval(tick,500);
+    return ()=>clearInterval(timer);
+  },[matches]);
   const [creating, setCreating] = useState(false);
   const [editing,setEditing] = useState(null);
   const [removal,setRemoval] = useState(null);
@@ -69,10 +68,10 @@ export default function MatchesTab() {
     <>
       <div className="between mb8">
         <div className="sect-title" style={{ margin: 0 }}>Toss Matches</div>
-        <button className="btn btn-sm" onClick={() => setCreating(true)}>＋ New Match</button>
+        <button className="btn btn-sm" disabled={!Number.isFinite(now)} onClick={() => setCreating(true)}>＋ New Match</button>
       </div>
 
-      {!matches ? <div className="center-screen"><div className="spin" /></div> : groupMatches(matches,today).map(({day,label,date,rows})=>(
+      {!Number.isFinite(now) ? <div className="empty" role="status">Syncing server time… Check your connection.</div> : !matches ? <div className="center-screen"><div className="spin" /></div> : groupMatches(matches,today).map(({day,label,date,rows})=>(
         <section key={day} aria-labelledby={'match-day-'+day}>
           <h2 className="sect-title" id={'match-day-'+day} style={{flexWrap:'wrap'}}>
             <span className="gold">{label}</span>
@@ -110,7 +109,7 @@ export default function MatchesTab() {
                       <td data-label="Pool">{m.pool} / {money(m.volume)}</td>
                       <td data-label="Status">
                         {m.result ? <span className="chip green">Settled ({m.result === 'A' ? 'A won' : 'B won'})</span>
-                          : Date.now() >= m.endTime ? <span className="chip gray">Waiting result</span>
+                          : m.state==='ended' || now >= m.endTime ? <span className="chip gray">Waiting result</span>
                           : <span className="chip gold">Open</span>}
                       </td>
                       <td>
@@ -200,16 +199,16 @@ export default function MatchesTab() {
   }
 }
 
-const timeAgoStr = (ts) => new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+const timeAgoStr = (ts) => new Date(ts).toLocaleTimeString('en-IN', { timeZone:'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
 
 function MatchModal({ match, onClose, onDone }) {
-  const [f, setF] = useState(match ? {
+  const [f, setF] = useState(()=>match ? {
     title:match.title, badge:match.badge, rate:match.rate, endTime:toLocalInput(match.endTime),
     teamA:match.teamA.name, logoA:match.teamA.logo||'', gradA:match.teamA.grad,
     teamB:match.teamB.name, logoB:match.teamB.logo||'', gradB:match.teamB.grad
   } : {
     title: '', teamA: '', logoA: '', gradA: 'blue', teamB: '', logoB: '', gradB: 'red',
-    rate: 95, badge: '', endTime: toLocalInput(Date.now() + 90 * 60000)
+    rate: 95, badge: '', endTime: toLocalInput(serverNow() + 90 * 60000)
   });
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -217,6 +216,7 @@ function MatchModal({ match, onClose, onDone }) {
   const submit = async () => {
     setBusy(true);
     try {
+      if (!Number.isFinite(serverNow())) return toast('Wait for server time to sync','err');
       const endTime=match && f.endTime===toLocalInput(match.endTime)?match.endTime:Date.parse(f.endTime+'+05:30');
       const data={...f,endTime};
       if (match) await PUT('/admin/matches/'+match.id,data);

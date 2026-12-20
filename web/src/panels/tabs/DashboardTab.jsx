@@ -1,3 +1,4 @@
+import {serverNow} from '../../lib/clock';
 import React, {useEffect,useState} from 'react';
 import {GET} from '../../lib/api';
 import {money} from '../../lib/format';
@@ -13,7 +14,7 @@ export default function DashboardTab({select,needsContact}) {
     setBusy(true);
     setError('');
     Promise.all([GET('/admin/stats'),GET('/owner/overview')])
-      .then(([stats,over])=>{if(active)setData({stats,over,time:new Date()})})
+      .then(([stats,over])=>{if(active)setData({stats,over,time:serverNow()})})
       .catch(e=>{if(active)setError(e.message)})
       .finally(()=>{if(active)setBusy(false)});
     return ()=>{active=false};
@@ -27,7 +28,7 @@ export default function DashboardTab({select,needsContact}) {
   </button>;
   const row=(label,value)=> <div className="summary-row"><span>{label}</span><b>{value}</b></div>;
   return <div className="overview">
-    <div className="between"><div><h1>Overview</h1><span className="small muted">Updated {time.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</span></div>{reload}</div>
+    <div className="between"><div><h1>Overview</h1><span className="small muted">Updated {Number.isFinite(time)?new Date(time).toLocaleTimeString('en-IN', {timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit'})+' IST':'—'}</span></div>{reload}</div>
     {error && <p role="alert">{error}</p>}
     <div className="focus-grid">
       <section className="balance-feature">

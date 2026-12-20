@@ -91,7 +91,17 @@ export default function App() {
     const sync=()=>GET('/settings').then(s=>{if(active)setBrand(s)}).catch(e=>toast(e.message,'err'));
     sync();
     window.addEventListener('focus',sync);
-    return ()=>{active=false;window.removeEventListener('focus',sync)};
+    const resume=()=>{if(!document.hidden) sync();};
+    const periodic=setInterval(()=>{if(token.get() && !document.hidden) sync();},60000);
+    document.addEventListener('visibilitychange',resume);
+    window.addEventListener('online',resume);
+    return ()=>{
+      active=false;
+      clearInterval(periodic);
+      window.removeEventListener('focus',sync);
+      window.removeEventListener('online',resume);
+      document.removeEventListener('visibilitychange',resume);
+    };
   },[]);
   const [ready, setReady] = useState(false);
   const loc = useLocation();

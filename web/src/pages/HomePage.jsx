@@ -1,3 +1,5 @@
+import {useServerTime} from '../lib/useServerTime';
+import {serverNow} from '../lib/clock';
 import React, { useEffect, useState } from 'react';
 import { AppShell, useAuth } from '../App';
 import MatchCard, { TabBar } from '../components/MatchCard';
@@ -8,6 +10,7 @@ import { money } from '../lib/format';
 
 export default function HomePage() {
   const { user, setUser, refreshMe } = useAuth();
+  const now=useServerTime();
   const [tab, setTab] = useState('toss');
   const [matches, setMatches] = useState(null);
   const [betMatch, setBetMatch] = useState(null);
@@ -21,11 +24,13 @@ export default function HomePage() {
   useEffect(() => {
     if (!matches) return;
     const tick = () => {
+      const now=serverNow();
+      if (!Number.isFinite(now)) return;
       const next = {...bells};
       let changed = false;
       for (const m of matches) {
-        if (!next[m.id] || m.endTime-Date.now()>60000) continue;
-        if (!m.result && m.endTime>Date.now()) toast(m.title+' starts in less than a minute','ok');
+        if (!next[m.id] || m.endTime-now>60000) continue;
+        if (!m.result && m.endTime>now) toast(m.title+' starts in less than a minute','ok');
         delete next[m.id];
         changed=true;
       }
@@ -53,9 +58,11 @@ export default function HomePage() {
             <Icons.trophy />
             {tab.toUpperCase()} market is coming soon.<br />Only <b className="gold">TOSS</b> betting is live on this platform.
           </div>
+        ) : !Number.isFinite(now) ? (
+          <div className="empty" role="status">Syncing server time… Check your connection.</div>
         ) : !matches ? (
           <div className="empty"><Icons.coin /></div>
-        ) : matches.filter((m) => m.state !== 'settled' || Date.now() - (m.settledAt || 0) < 7200000).length === 0 ? (
+        ) : matches.filter((m) => m.state !== 'settled' || now - (m.settledAt || 0) < 7200000).length === 0 ? (
           <div className="empty">
             <Icons.coin />
             No toss events right now.<br />New matches drop daily — check back soon!
@@ -63,15 +70,15 @@ export default function HomePage() {
         ) : (
           <div className="match-grid">{matches
             .filter((m) => m.state !== 'settled')
-            .concat(matches.filter((m) => m.state === 'settled' && Date.now() - (m.settledAt || 0) < 7200000).sort((a,b)=>b.settledAt-a.settledAt))
+            .concat(matches.filter((m) => m.state === 'settled' && now - (m.settledAt || 0) < 7200000).sort((a,b)=>b.settledAt-a.settledAt))
             .map((m) => (
-              <MatchCard key={m.id} match={m} onBet={setBetMatch} bellOn={!!bells[m.id]} onBell={toggleBell} />
+              <MatchCard now={now} key={m.id} match={m} onBet={setBetMatch} bellOn={!!bells[m.id]} onBell={toggleBell} />
             ))}</div>
         )}
       </div>
 
       {betMatch && (
-        <BetModal
+        <BetModal now={now}
           match={{ ...betMatch, minBet: betMatch.minBet || 10, maxBet: betMatch.maxBet || 50000 }}
           onClose={() => setBetMatch(null)}
           onDone={() => { load(); refreshMe(); }}

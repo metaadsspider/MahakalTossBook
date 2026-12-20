@@ -1,3 +1,4 @@
+import {serverNow} from '../lib/clock';
 import React, { useEffect, useState } from 'react';
 import { Modal, toast, TeamLogo, Icons } from './ui';
 import { POST } from '../lib/api';
@@ -6,7 +7,7 @@ import { useAuth } from '../App';
 
 const QUICK = [50, 100, 500, 1000, 5000];
 
-export default function BetModal({ match, onClose, onDone }) {
+export default function BetModal({ now, match, onClose, onDone }) {
   const { user, setUser } = useAuth();
   const [side, setSide] = useState(null);
   const [amount, setAmount] = useState('');
@@ -16,7 +17,9 @@ export default function BetModal({ match, onClose, onDone }) {
 
   useEffect(() => { document.body.style.overflow = 'hidden'; return () => { document.body.style.overflow = ''; }; }, []);
 
+  const closed=!(now < match.endTime);
   const place = async () => {
+    if (!(serverNow() < match.endTime)) return toast('Betting closed or server time unavailable','err');
     if (!side) return toast('Select which team will win the toss', 'err');
     if (!amt) return toast('Enter bet amount', 'err');
     if (amt < match.minBet) return toast(`Minimum bet is ${money(match.minBet)}`, 'err');
@@ -76,8 +79,8 @@ export default function BetModal({ match, onClose, onDone }) {
         </div>
       )}
 
-      <button className="btn mt14" onClick={place} disabled={busy}>
-        {busy ? 'Placing…' : '🎲 Place Bet'}
+      <button className="btn mt14" onClick={place} disabled={busy || closed}>
+        {busy ? 'Placing…' : closed ? 'Betting unavailable' : '🎲 Place Bet'}
       </button>
       <div className="sec-note small">
         Stake is cut from wallet instantly. Loss = stake lost. Win credited automatically at rate {match.rate}.

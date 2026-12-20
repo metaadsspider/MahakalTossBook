@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Icons, TeamLogo } from './ui';
 import { countdown } from '../lib/format';
 
@@ -21,14 +21,9 @@ export function TabBar({ active, onTab }) {
   );
 }
 
-export default function MatchCard({ match, onBet, bellOn, onBell }) {
-  const [t, setT] = useState(countdown(match.endTime));
-  useEffect(() => {
-    const iv = setInterval(() => setT(countdown(match.endTime)), 1000);
-    return () => clearInterval(iv);
-  }, [match.endTime]);
-
-  const state = match.result ? 'settled' : t.done ? 'ended' : 'open';
+export default function MatchCard({ now, match, onBet, bellOn, onBell }) {
+  const t=countdown(match.endTime,now);
+  const state = match.result ? 'settled' : t.done || match.state==='ended' ? 'ended' : 'open';
   const winnerName = match.result === 'A' ? match.teamA.name : match.result === 'B' ? match.teamB.name : null;
   const pad = (n) => String(n).padStart(2, '0');
 
@@ -76,8 +71,8 @@ export default function MatchCard({ match, onBet, bellOn, onBell }) {
         <div className="tile">
           <Icons.calendar />
           <div>
-            <div className="lbl">End Time</div>
-            <div className="val">{new Date(match.endTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</div>
+            <div className="lbl">End Time IST</div>
+            <div className="val">{new Date(match.endTime).toLocaleTimeString('en-IN', { timeZone:'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })}</div>
           </div>
         </div>
         <div className="tile">

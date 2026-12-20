@@ -103,7 +103,7 @@ export function AuditList() {
         <tbody>
           {rows.map((r) => (
             <tr key={r.id}>
-              <td data-label="Time" className="muted small">{new Date(r.createdAt).toLocaleString('en-IN')}</td>
+              <td data-label="Time" className="muted small">{new Date(r.createdAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}</td>
               <td data-label="Actor"><b>{r.actor}</b></td>
               <td data-label="Action"><span className="chip gold">{r.action}</span></td>
               <td data-label="Target">{r.target}</td>

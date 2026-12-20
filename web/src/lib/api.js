@@ -1,3 +1,4 @@
+import {syncClock} from './clock';
 // ============================================================
 // API CLIENT - single entry for every request.
 // VITE_API_MODE=mock -> in-browser demo engine (localStorage)
@@ -29,6 +30,8 @@ export async function api(method, path, body, opts = {}) {
     const {mockApi} = await import('./mock/mockApi');
     const res = await mockApi(method, path, body, token.get());
 
+    // The offline demo has no gateway.
+    syncClock(Date.now(),0,performance.now());
     if (!res.body.ok) {
       if (res.status===401 && path!=='/auth/login') {
         token.clear();
@@ -57,6 +60,7 @@ export async function api(method, path, body, opts = {}) {
     headers.Authorization = 'Bearer ' + t;
   }
 
+  const started=performance.now();
   let res;
   try {
     res = await fetch('/api/gateway', {
@@ -73,6 +77,7 @@ export async function api(method, path, body, opts = {}) {
 
   try {
     out = await res.json();
+    syncClock(out?.serverMs,out?.processingMs,started);
   } catch {
     /* empty body */
   }

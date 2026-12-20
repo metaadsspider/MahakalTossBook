@@ -78,7 +78,7 @@ export default function UsersTab({ adminsOnly }) {
                     <div className="u-cell">
                       <span className={'avatar' + (u.banned ? ' ban' : '')}>{u.username[0].toUpperCase()}</span>
                       <div><b>{u.username}</b><div className="small muted">Joined {dateStr(u.createdAt).split(',')[0]}</div>
-                      <div className="small muted">Last login {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : '— never'}</div></div>
+                      <div className="small muted">Last login {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'numeric'}) : '— never'}</div></div>
                     </div>
                   </td>
                   <td data-label="Balance"><b className="gold">{money(u.balance)}</b></td>
