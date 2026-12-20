@@ -760,15 +760,27 @@ async function handle(request, env) {
       const id = uid('u');
       let code = 'R-' + username.toUpperCase().slice(0,18);
       if (await env.DB.prepare('SELECT 1 FROM referral_codes WHERE code=?').bind(code).first()) code = 'R-' + id.slice(2,18).toUpperCase();
+      if (role==='admin' && balance!==0) return bad('Opening deposits are for players only',null,request,env);
+      const stamp=now();
       const stmts = [
-        env.DB.prepare('INSERT INTO users (id, username, password_hash, role, balance, must_change_password, referred_by, created_at) VALUES (?,?,?,?,?,1,?,?)')
-          .bind(id, username, hash, role, balance, referredBy, now()),
-        env.DB.prepare('INSERT INTO referral_codes (code, label, user_id, created_at) VALUES (?,?,?,?)').bind(code, username + ' personal link', id, now())
+        env.DB.prepare('INSERT INTO users (id, username, password_hash, role, balance, total_deposited, must_change_password, referred_by, created_at) VALUES (?,?,?,?,?,?,1,?,?)')
+          .bind(id, username, hash, role, balance, balance, referredBy, stamp),
+        env.DB.prepare('INSERT INTO referral_codes (code, label, user_id, created_at) VALUES (?,?,?,?)').bind(code, username + ' personal link', id, stamp),
+        env.DB.prepare('INSERT INTO audit_log(id,actor_id,action,target,details,created_at) VALUES (?,?,?,?,?,?)')
+          .bind(uid('a'),me.id,'user.create',username,`role=${role} temp-pass issued`,stamp)
       ];
-      if (balance > 0) stmts.push(env.DB.prepare('INSERT INTO transactions (id, user_id, type, amount, balance_after, ref, note, status, created_at) VALUES (?,?,"adjustment",?,?,NULL,?,"done",?)')
-        .bind(uid('t'), id, balance, balance, 'Opening coins', now()));
+      if (balance > 0) {
+        const ref=uid('d');
+        stmts.push(
+          env.DB.prepare(`INSERT INTO deposits(id,user_id,amount,note,status,created_at,processed_by,processed_at)
+            VALUES (?,?,?,'Opening deposit','approved',?,?,?)`).bind(ref,id,balance,stamp,me.username,stamp),
+          env.DB.prepare(`INSERT INTO transactions(id,user_id,type,amount,balance_after,ref,note,created_at)
+            VALUES (?,?,'deposit',?,?,?,'Opening deposit',?)`).bind(uid('t'),id,balance,balance,ref,stamp),
+          env.DB.prepare('INSERT INTO audit_log(id,actor_id,action,target,details,created_at) VALUES (?,?,?,?,?,?)')
+            .bind(uid('a'),me.id,'deposit.opening',username,ref+' '+balance,stamp)
+        );
+      }
       await env.DB.batch(stmts);
-      await audit(env, me.id, 'user.create', username, `role=${role} temp-pass issued`);
       return ok({ user: { id: id, username, balance, role }, tempPassword: temp, personalCode: code }, request, env);
     }
 
@@ -776,6 +788,42 @@ async function handle(request, env) {
       const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(seg[2]).first();
       if (!u) return bad('User not found', null, request, env);
       if (archived(u) || u.role === 'owner' || u.id === me.id) return bad('Cannot manage this account', null, request, env);
+
+      if (seg.length===4 && ['deposit','withdraw'].includes(seg[3])) {
+        const amount=body.amount;
+        if (u.role!=='user' || !validAmount(amount)) return bad('Select a player and enter a valid amount',null,request,env);
+        if (typeof body.requestId!=='string' || !/^[a-f0-9-]{36}$/i.test(body.requestId))
+          return bad('Missing payment ID. Reopen the form.',null,request,env);
+        const deposit=seg[3]==='deposit';
+        const table=deposit?'deposits':'withdrawals';
+        const total=deposit?'total_deposited':'total_withdrawn';
+        const delta=deposit?amount:-amount;
+        const note=String(body.note||'').trim().slice(0,120) || (deposit?'Manual deposit':'Manual withdrawal');
+        const ref='manual_'+body.requestId, tx=uid('t'), stamp=now();
+        // Only this batch's new ledger entry authorizes the other writes.
+        const [ledger]=await env.DB.batch([
+          env.DB.prepare(`INSERT INTO transactions(id,user_id,type,amount,balance_after,ref,note,created_at)
+            SELECT ?,id,?,?,round(balance+?,2),?,?,? FROM users
+            WHERE id=? AND role='user' AND balance>=? AND COALESCE(archive_version,'') NOT LIKE 'removed:%'
+              AND NOT EXISTS(SELECT 1 FROM ${table} WHERE id=?)
+              AND NOT EXISTS(SELECT 1 FROM ${table} WHERE user_id=users.id AND status='pending')
+            RETURNING balance_after`).bind(tx,seg[3],delta,delta,ref,note,stamp,u.id,-delta,ref),
+          env.DB.prepare(`UPDATE users SET balance=round(balance+?,2),${total}=round(${total}+?,2)
+            WHERE id=? AND EXISTS(SELECT 1 FROM transactions WHERE id=?)`).bind(delta,amount,u.id,tx),
+          env.DB.prepare(`INSERT INTO ${table}(id,user_id,amount,note,status,created_at,processed_by,processed_at)
+            SELECT ref,user_id,abs(amount),note,'approved',created_at,?,created_at FROM transactions WHERE id=?`).bind(me.username,tx),
+          env.DB.prepare(`INSERT INTO audit_log(id,actor_id,action,target,details,created_at)
+            SELECT ?,?,?,?,?,? FROM transactions WHERE id=?`).bind(uid('a'),me.id,deposit?'deposit.manual':'withdrawal.manual',u.username,ref+' '+amount,stamp,tx)
+        ]);
+        if (!ledger.results.length) {
+          if (await env.DB.prepare(`SELECT 1 FROM ${table} WHERE id=?`).bind(ref).first())
+            return bad('Already recorded. Check the approved list.',null,request,env);
+          if (await env.DB.prepare(`SELECT 1 FROM ${table} WHERE user_id=? AND status='pending'`).bind(u.id).first())
+            return bad('Resolve the pending request first to avoid counting it twice.',null,request,env);
+          return bad('Insufficient balance or unavailable player',null,request,env);
+        }
+        return ok({balance:ledger.results[0].balance_after,id:ref},request,env);
+      }
 
       if (seg[3] === 'credit' || seg[3] === 'debit') {
         const amount = +body.amount;

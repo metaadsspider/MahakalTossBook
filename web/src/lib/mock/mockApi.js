@@ -466,8 +466,17 @@ export async function mockApi(method, path, body, token) {
       if (d.users.some((u) => u.username.toLowerCase() === username)) return err(400, 'Username already taken');
       const temp = B.tempPassword && B.tempPassword.length >= 6 ? B.tempPassword : 'T' + Math.random().toString(36).slice(2, 8).toUpperCase();
       if (B.role === 'admin' && username === 'owner') return err(400, 'Invalid');
-      const u = db.newUser({ username, password: temp, role: B.role === 'admin' ? 'admin' : 'user', balance: num(B.balance) || 0, mustChangePassword: true, referredBy: B.referredBy || null });
+      const opening=Number(B.balance??0);
+      if (!Number.isFinite(opening) || opening<0 || opening>1000000 || opening!==+opening.toFixed(2) || (B.role==='admin' && opening))
+        return err(400,'Invalid opening deposit');
+      const u = db.newUser({username,password:temp,role:B.role==='admin'?'admin':'user',balance:0,mustChangePassword:true,referredBy:B.referredBy||null});
       d.users.push(u);
+      if (opening>0) {
+        const ref='opening_'+u.id,stamp=Date.now();
+        u.totalDeposited=opening;
+        db.txn(d,u,'deposit',opening,ref,'Opening deposit');
+        d.deposits.unshift({id:ref,userId:u.id,amount:opening,status:'approved',note:'Opening deposit',processedBy:me.username,processedAt:stamp,createdAt:stamp});
+      }
       const code = personalCode(u);
       d.referralCodes.push({ code, label: username + ' personal link', userId: u.id, createdAt: Date.now() });
       db.save(d); db.audit(me.id, 'user.create', username, `role=${u.role} temp-pass`);
@@ -477,6 +486,21 @@ export async function mockApi(method, path, body, token) {
     if (s1 === 'users' && s2) {
       const u = fullUser(d, s2); if (!u) return err(404, 'User not found');
       if (u.archived || u.role==='owner' || me.id===u.id) return err(400,'Cannot manage this account');
+      if (method==='POST' && ['deposit','withdraw'].includes(s3)) {
+        const deposit=s3==='deposit',list=deposit?d.deposits:d.withdrawals;
+        const ref='manual_'+B.requestId,amt=B.amount,stamp=Date.now();
+        if(u.role!=='user'||!B.requestId||!Number.isFinite(amt)||amt<=0||amt>=10000000||amt!==+amt.toFixed(2)) return err(400,'Invalid payment');
+        if(list.some(r=>r.id===ref)) return err(400,'Already recorded');
+        if(list.some(r=>r.userId===u.id && r.status==='pending')) return err(400,'Resolve the pending request first');
+        if(!deposit && amt>u.balance) return err(400,'Insufficient balance');
+        const note=B.note?.trim() || (deposit?'Manual deposit':'Manual withdrawal');
+        const total=deposit?'totalDeposited':'totalWithdrawn';
+        u[total]=+((u[total]||0)+amt).toFixed(2);
+        db.txn(d,u,s3,deposit?amt:-amt,ref,note);
+        list.unshift({id:ref,userId:u.id,amount:amt,status:'approved',note,processedBy:me.username,createdAt:stamp,processedAt:stamp});
+        db.save(d);db.audit(me.id,deposit?'deposit.manual':'withdrawal.manual',u.username,ref+' '+amt);
+        return ok({balance:u.balance,id:ref});
+      }
       if (s3 === 'credit' && method === 'POST') {
         const amt = num(B.amount);
         if (!amt || amt <= 0) return err(400, 'Enter a valid amount');

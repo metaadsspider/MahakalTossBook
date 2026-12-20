@@ -14,7 +14,7 @@ export default function UsersTab({ adminsOnly }) {
   const request = React.useRef(0);
   const [q, setQ] = useState('');
   const [creating, setCreating] = useState(false);
-  const [action, setAction] = useState(null); // {user, kind: 'credit'|'debit'|'ref'|'temp'}
+  const [action, setAction] = useState(null);
   const [created, setCreated] = useState(null);
 
   const load = useCallback(() => {
@@ -96,6 +96,8 @@ export default function UsersTab({ adminsOnly }) {
                      {u.archived ? <button className="btn btn-sm btn-green" disabled={busy} onClick={()=>toggleRemoved(u)}>Restore</button> : actor.id === u.id ? <span className="muted small">Your account</span> : <div className="pactions">
                       {!adminsOnly && (
                         <>
+                          <button className="btn btn-sm btn-green" onClick={()=>setAction({user:u,kind:'deposit'})}>+ Deposit</button>
+                          <button className="btn btn-sm btn-red" onClick={()=>setAction({user:u,kind:'withdraw'})}>− Withdraw</button>
                           <button className="btn btn-sm" onClick={() => setAction({ user: u, kind: 'credit' })}>+ Coins</button>
                           <button className="btn btn-sm btn-dark" onClick={() => setAction({ user: u, kind: 'debit' })}>− Coins</button>
                         </>
@@ -132,7 +134,7 @@ function CreateUserModal({ adminsOnly, onClose, onCreated }) {
   const submit = async () => {
     setBusy(true);
     try {
-      const res = await POST('/owner/users', { ...f, balance: +f.balance || 0 });
+      const res = await POST('/owner/users', { ...f, balance: f.role==='user' ? Number(f.balance) : 0 });
       onCreated(res); onClose();
     } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
@@ -149,8 +151,9 @@ function CreateUserModal({ adminsOnly, onClose, onCreated }) {
       {!adminsOnly && (
         <>
           <div className="row2">
-            <div className="field"><label>Opening coins (₹)</label>
-              <input type="number" value={f.balance} onChange={set('balance')} /></div>
+            {f.role==='user' && <div className="field"><label htmlFor="opening-deposit">Opening deposit (₹)</label>
+              <input id="opening-deposit" type="number" min="0" step="0.01" value={f.balance} onChange={set('balance')} />
+              <div className="small muted">Counts as an approved deposit. Leave at ₹0 for an unfunded account.</div></div>}
             <div className="field"><label>Referred by (referral link)</label>
               <select value={f.referredBy} onChange={set('referredBy')}>
                 <option value="">— none —</option>
@@ -182,7 +185,7 @@ function TempPassModal({ created, onClose }) {
         <div className="tp">{created.user.username}</div>
         <div className="small muted" style={{ marginTop: 8 }}>TEMPORARY PASSWORD</div>
         <div className="tp">{created.tempPassword}</div>
-        {created.user.balance > 0 && <div className="small mt8">Opening coins: <b className="gold">{money(created.user.balance)}</b></div>}
+        {created.user.balance > 0 && <div className="small mt8">Opening deposit: <b className="gold">{money(created.user.balance)}</b></div>}
       </div>
       <button className="btn mt14" onClick={() => copyText(`${bookName(brand)}\nUser ID: ${created.user.username}\nTemp password: ${created.tempPassword}\nLogin & change your password immediately.`).then(() => toast('Details copied — paste in Telegram', 'ok'))}>
         <Icons.copy /> Copy Details for Telegram
@@ -193,6 +196,11 @@ function TempPassModal({ created, onClose }) {
 
 /* ---------- credit / debit / referral attach / temp pass reset ---------- */
 function ActionModal({ action, onClose, onDone }) {
+  if (action.kind==='deposit' || action.kind==='withdraw') return <PaymentModal {...action} onClose={onClose} onDone={onDone}/>;
+  return <OtherAction action={action} onClose={onClose} onDone={onDone}/>;
+}
+
+function OtherAction({action,onClose,onDone}) {
   const { user, kind } = action;
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -233,12 +241,13 @@ function ActionModal({ action, onClose, onDone }) {
     >
       {kind === 'credit' || kind === 'debit' ? (
         <>
+          <p className="small muted">Coin adjustments change the wallet only. Deposit and withdrawal totals stay unchanged.</p>
           <div className="sec-note">Current balance: <b className="gold">{money(user.balance)}</b></div>
           <div className="row2">
             <div className="field"><label>Amount (₹)</label>
               <input type="number" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus /></div>
             <div className="field"><label>Note (for passbook)</label>
-              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. deposit verified" /></div>
+              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Reason for adjustment" /></div>
           </div>
           <button className={'btn ' + (kind === 'debit' ? 'btn-red' : '')} onClick={run} disabled={busy || !amount}>
             {busy ? 'Working…' : kind === 'credit' ? `Credit ${money(+amount || 0)}` : `Debit ${money(+amount || 0)}`}
@@ -273,6 +282,66 @@ function ActionModal({ action, onClose, onDone }) {
           <button className="btn" onClick={run} disabled={busy || !verified}>{busy ? 'Generating…' : 'Generate temporary password'}</button>
         </>
       )}
+    </Modal>
+  );
+}
+
+function PaymentModal({user,kind,onClose,onDone}) {
+  const deposit=kind==='deposit';
+  const label=deposit?'Deposit':'Withdrawal';
+  const [amount,setAmount]=useState('');
+  const [note,setNote]=useState('');
+  const [checked,setChecked]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [requestId]=useState(()=>crypto.randomUUID());
+  const value=Number(amount);
+  const valid=Number.isFinite(value) && value>0 && value<10000000 && value===+value.toFixed(2);
+  const insufficient=!deposit && value>user.balance;
+  const preview=(Math.round(user.balance*100)+(deposit?1:-1)*Math.round(value*100))/100;
+  const enabled=valid && !insufficient && checked && !busy;
+  async function record() {
+    if (!enabled) return;
+    setBusy(true);
+    setError('');
+    try {
+      const saved=await POST('/owner/users/'+user.id+'/'+kind,{amount:value,note:note.trim(),requestId});
+      toast(label+' recorded for '+user.username+' · Balance '+money(saved.balance),'ok');
+      onClose();
+    } catch(e) {
+      setError(e.message);
+      setChecked(false);
+    } finally {
+      setBusy(false);
+      onDone();
+    }
+  }
+  return (
+    <Modal title={label+' — '+user.username} onClose={()=>{if(!busy) onClose();}}>
+      <div className="sec-note">Records an approved {label.toLowerCase()} immediately. No bank transfer is made.</div>
+      <div className="field">
+        <label htmlFor="payment-value">Amount (₹)</label>
+        <input id="payment-value" autoFocus type="number" inputMode="decimal" min="0.01" step="0.01" disabled={busy}
+          value={amount} onChange={e=>{setAmount(e.target.value);setChecked(false);setError('');}}/>
+      </div>
+      <div className="field">
+        <label htmlFor="payment-note">Payment reference or note (optional)</label>
+        <input id="payment-note" maxLength={120} value={note} disabled={busy} placeholder="Visible in passbook"
+          onChange={e=>{setNote(e.target.value);setChecked(false);}}/>
+      </div>
+      <div className="request-preview">
+        Balance <b>{money(user.balance)}</b>
+        {valid && !insufficient && <> → <b className="gold">{money(preview)}</b></>}
+        {insufficient && <div role="alert">Insufficient balance</div>}
+        {amount && !valid && <div role="alert">Enter a positive amount below ₹1 crore with up to two decimals.</div>}
+      </div>
+      <label className="verified"><input type="checkbox" checked={checked} disabled={busy || !valid || insufficient} onChange={e=>setChecked(e.target.checked)}/>
+        I verified the payment {deposit?'from':'to'} {user.username} and checked it hasn’t already been recorded.
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <button className={'btn '+(deposit?'btn-green':'btn-red')} disabled={!enabled} onClick={record}>
+        {busy?'Recording…':'Record '+label.toLowerCase()+(valid?' · '+money(value):'')}
+      </button>
     </Modal>
   );
 }
