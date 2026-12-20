@@ -17,6 +17,8 @@ function remaining(b,now) {
 export default function BetsPage() {
   const now=useServerTime();
   const {refreshMe}=useAuth();
+  const [snapshot,setSnapshot]=useState(null);
+  const [busy,setBusy]=useState(false);
   const [action,setAction]=useState(null);
   const [limits,setLimits]=useState(null);
   const [bets, setBets] = useState(null);
@@ -40,6 +42,18 @@ export default function BetsPage() {
   if (!bets) return <AppShell><div className="page center-screen"><Spinner /></div></AppShell>;
 
   const open = bets.filter((b) => b.status === 'pending');
+  const eligible=open.filter(b=>canChange(b,now));
+  const total=rows=>rows.reduce((n,b)=>n+Math.round(b.amount*100),0)/100;
+  const cancelAll=async()=>{
+    if (!snapshot || busy || !Number.isFinite(serverNow())) return;
+    setBusy(true);
+    try {
+      const r=await POST('/bets/cancel-all',{bets:snapshot});
+      toast(r.count+' cancelled · '+money(r.refund)+' refunded'+(r.skipped?' · '+r.skipped+' unchanged':''),'ok');
+      setTab('hist');
+    } catch(e) {toast(e.message,'err');}
+    finally {setBusy(false);setSnapshot(null);load();refreshMe();}
+  };
   const hist = bets.filter((b) => b.status !== 'pending');
   const list = tab === 'open' ? open : hist;
 
@@ -51,6 +65,17 @@ export default function BetsPage() {
           <button className={'tab' + (tab === 'hist' ? ' active' : '')} onClick={() => setTab('hist')}>History ({hist.length})</button>
         </div>
 
+        {tab==='open' && eligible.length>0 && (
+          <div className="list-item" style={{flexWrap:'wrap'}}>
+            <div className="li-main" style={{minWidth:120}}>
+              <div className="li-title gold">{money(total(eligible))}</div>
+              <div className="small muted">{eligible.length} cancellable {eligible.length===1?'bet':'bets'}</div>
+            </div>
+            <button className="btn btn-sm btn-red" disabled={busy} onClick={()=>setSnapshot(eligible.map(({id,side,amount})=>({id,side,amount})))}>
+              Cancel all bets
+            </button>
+          </div>
+        )}
         {list.length === 0 && (
           <div className="empty">
             <Icons.ticket />
@@ -101,6 +126,17 @@ export default function BetsPage() {
           );
         })}
       </div>
+      {snapshot && <Modal title="Cancel all open bets?" onClose={()=>{if(!busy)setSnapshot(null);}}>
+        <div className="request-preview">
+          {snapshot.length} {snapshot.length===1?'bet':'bets'} across all matches
+          <div className="gold">Refund up to {money(total(snapshot))}</div>
+        </div>
+        <p className="small">Only bets still open when the server receives your confirmation will be refunded. New, changed, closed and settled bets stay unchanged.</p>
+        <div className="row2 mt14">
+          <button className="btn btn-dark" disabled={busy} onClick={()=>setSnapshot(null)}>Keep bets</button>
+          <button className="btn btn-red" disabled={busy || !Number.isFinite(now)} onClick={cancelAll}>{busy?'Cancelling…':'Confirm cancel all'}</button>
+        </div>
+      </Modal>}
       {action && <ChangeBet {...action} now={now} limits={limits}
         latest={bets.find(b=>b.id===action.bet.id)} close={()=>setAction(null)}
         reload={()=>{load();refreshMe();}} />}

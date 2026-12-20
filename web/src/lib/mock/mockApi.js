@@ -114,6 +114,10 @@ export async function mockApi(method, path, body, token) {
     }
     if (u.archived) return err(403,'Account removed. Contact support.');
     if (u.banned) return err(403, 'Your ID is banned. Contact support on Telegram.', 'banned');
+    const invite=d.referralCodes.find(c=>c.code===String(B.referralCode||'').toUpperCase());
+    const inviter=invite && fullUser(d,invite.userId);
+    if (!u.lastLoginAt && !u.referredBy && u.role==='user' && inviter && inviter.id!==u.id && !inviter.archived && !inviter.banned)
+      u.referredBy=invite.code;
     u.failedCount = 0; u.lockedUntil = 0; u.lastLoginAt = Date.now();
     db.save(d);
     return ok({ token: tokenFor(u), user: pubUser(u) });
@@ -167,6 +171,25 @@ export async function mockApi(method, path, body, token) {
       const bets = d.bets.filter((b) => b.userId === me.id).sort((a, b) => b.createdAt - a.createdAt)
         .map((b) => { const mt = d.matches.find((x) => x.id === b.matchId); return { ...b, endTime:mt?.endTime, visible:mt?.visible, matchTitle: mt ? mt.title : 'Unknown', teamA: mt?.teamA?.name, teamB: mt?.teamB?.name, result: mt?.result || null, state: mt ? db.matchState(mt) : 'settled' }; });
       return ok(bets);
+    }
+    if (method==='POST' && s1==='cancel-all') {
+      if (!Array.isArray(B.bets) || !B.bets.length || new Set(B.bets.map(x=>x.id)).size!==B.bets.length) return err(400,'Invalid bets');
+      const stamp=Date.now(),changed=[];
+      let cents=0;
+      for(const item of B.bets) {
+        const b=d.bets.find(x=>x.userId===me.id && x.id===item.id);
+        const mt=d.matches.find(x=>x.id===b?.matchId);
+        if (!b || b.status!=='pending' || b.side!==item.side || b.amount!==item.amount ||
+            !mt?.visible || mt.result || mt.endTime<=stamp) continue;
+        b.status='cancelled'; b.settledAt=stamp;
+        db.txn(d,me,'refund',b.amount,mt.title,'Cancelled · '+mt['team'+b.side].name);
+        cents+=Math.round(b.amount*100);
+        changed.push(b);
+      }
+      if (!changed.length) return err(400,'No matching bets are still open. Review your bets.');
+      db.save(d);
+      for (const b of changed) db.audit(me.id,'bet.cancel',b.id,String(b.amount));
+      return ok({count:changed.length,refund:cents/100,skipped:B.bets.length-changed.length,balance:me.balance});
     }
     if (method==='POST' && s1 && ['edit','cancel'].includes(s2)) {
       const b=d.bets.find(x=>x.id===s1 && x.userId===me.id);

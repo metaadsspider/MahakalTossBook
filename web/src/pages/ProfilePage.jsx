@@ -10,7 +10,19 @@ export default function ProfilePage() {
   const [modal, setModal] = useState(null); // 'pass' | 'wpass' | 'ref'
   const [ref, setRef] = useState(null);
 
-  useEffect(() => { GET('/referral/me').then(r=>setRef({...r,link:location.origin+'/?ref='+encodeURIComponent(r.code)})).catch(e=>toast(e.message,'err')); }, []);
+  const [refError,setRefError]=useState('');
+  const [revision,setRevision]=useState(0);
+  useEffect(()=>{
+    let active=true;
+    const load=()=>GET('/referral/me').then(r=>{
+      if (!active) return;
+      setRef({...r,link:location.origin+'/?ref='+encodeURIComponent(r.code)});
+      setRefError('');
+    }).catch(e=>{if(active)setRefError(e.message);});
+    load();
+    window.addEventListener('focus',load);
+    return ()=>{active=false;window.removeEventListener('focus',load);};
+  },[user.id,revision]);
 
   return (
     <AppShell>
@@ -41,11 +53,17 @@ export default function ProfilePage() {
           <span className="chev gold">›</span>
         </button>
 
-        <div className="sect-title">Refer &amp; Earn</div>
-        <button className="list-item" style={{ width: '100%', cursor: 'pointer', textAlign: 'left' }} onClick={() => setModal('ref')}>
+        <div className="sect-title">My referrals</div>
+        {ref && <ReferralStats stats={ref.stats}/>}
+        {refError && <p role="alert">{refError}</p>}
+        <div className="between mb8">
+          <span className="small muted">{ref?'Approved deposits only':refError?'Stats unavailable':'Loading referrals…'}</span>
+          <button className="link small" onClick={()=>setRevision(v=>v+1)}>Refresh</button>
+        </div>
+        <button className="list-item" style={{ width: '100%', cursor: 'pointer', textAlign: 'left' }} disabled={!ref} onClick={() => {setRevision(v=>v+1); setModal('ref');}}>
           <div className="li-main">
             <div className="li-title"><Icons.gift style={{ width: 15, height: 15, verticalAlign: -2, color: 'var(--gold)' }} /> My Referral Link</div>
-            <div className="li-sub"><span>{ref ? ref.stats.users : 0} players joined via your link</span></div>
+            <div className="li-sub"><span>View your code and copy your link</span></div>
           </div>
           <span className="chev gold">›</span>
         </button>
@@ -124,7 +142,7 @@ function WPassModal({ onClose, onDone }) {
 function RefModal({ ref_, onClose }) {
   return (
     <Modal title="Refer & Earn" onClose={onClose}>
-      <div className="sec-note">Share your link. When new players join via it and deposit, you get recognition (and rewards) — and admin can track everything.</div>
+      <div className="sec-note">These totals count player accounts linked to your code. Link visits, pending payments and coin adjustments are excluded.</div>
       <div className="temp-pass-box">
         <div className="lbl small muted">YOUR REFERRAL CODE</div>
         <div className="tp">{ref_.code}</div>
@@ -136,10 +154,14 @@ function RefModal({ ref_, onClose }) {
       <button className="btn btn-outline" onClick={() => copyText(ref_.link).then(() => toast('Link copied!', 'ok'))}>
         <Icons.copy /> Copy Link
       </button>
-      <div className="pgrid mt14">
-        <div className="stat"><div className="sl">Joined via you</div><div className="sv">{ref_.stats.users}</div></div>
-        <div className="stat"><div className="sl">Their deposits</div><div className="sv">{money(ref_.stats.deposits)}</div></div>
-      </div>
+      <ReferralStats stats={ref_.stats}/>
     </Modal>
   );
+}
+
+function ReferralStats({stats}) {
+  return <div style={{display:'grid',gridTemplateColumns:'minmax(0,2fr) minmax(0,3fr)',gap:8,marginBlock:12,overflowWrap:'anywhere'}}>
+    <div className="stat"><div className="sl">Players joined</div><div className="sv">{stats.users}</div></div>
+    <div className="stat"><div className="sl">Total deposits</div><div className="sv gold">{money(stats.deposits)}</div></div>
+  </div>;
 }

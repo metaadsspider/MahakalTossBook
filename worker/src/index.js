@@ -275,7 +275,13 @@ async function handle(request, env) {
     }
     if (archived(u)) return json({ok:false,error:'Account removed. Contact support.'},403,request,env);
     if (u.banned) return json({ ok: false, error: 'Your ID is banned. Contact support on Telegram.', code: 'banned' }, 403, request, env);
-    await env.DB.prepare('UPDATE users SET failed_count = 0, locked_until = 0, last_login_at = ? WHERE id = ?').bind(now(), u.id).run();
+    const invite=String(body.referralCode||'').trim().toUpperCase();
+    const login=await env.DB.prepare(`UPDATE users SET failed_count=0,locked_until=0,last_login_at=?,
+      referred_by=CASE WHEN role='user' AND last_login_at IS NULL AND referred_by IS NULL
+        AND EXISTS(SELECT 1 FROM referral_codes c JOIN users inviter ON inviter.id=c.user_id
+          WHERE c.code=? AND inviter.id<>users.id AND inviter.banned=0 AND COALESCE(inviter.archive_version,'') NOT LIKE 'removed:%')
+        THEN ? ELSE referred_by END WHERE id=? RETURNING referred_by`).bind(now(),invite,invite,u.id).first();
+    u.referred_by=login.referred_by;
     return ok({ token: await signToken(u, env), user: pubUser(u) }, request, env);
   }
 
@@ -354,6 +360,38 @@ async function handle(request, env) {
       endTime:b.end_time, visible:!!b.visible, teamA: b.team_a, teamB: b.team_b, result: b.result,
       state: b.result ? 'settled' : now()>=b.end_time ? 'ended' : 'open'
     })), request, env);
+  }
+
+  if (path==='/bets/cancel-all' && method==='POST') {
+    // Only refund the confirmed snapshot. Recheck user, price, side and cutoff at write time.
+    const items=body.bets;
+    if (!Array.isArray(items) || !items.length || items.some(x=>!x || typeof x.id!=='string' ||
+        !['A','B'].includes(x.side) || !validAmount(x.amount)) || new Set(items.map(x=>x.id)).size!==items.length)
+      return bad('Review your open bets and retry',null,request,env);
+    const prefix=uid('bulk')+'_', stamp=now(), pattern=prefix+'*';
+    const [ledger,,wallet]=await env.DB.batch([
+      env.DB.prepare(`INSERT INTO transactions(id,user_id,type,amount,balance_after,ref,note,created_at)
+        SELECT ?||b.id,b.user_id,'refund',b.amount,
+          round(u.balance+sum(b.amount) OVER (ORDER BY b.created_at,b.id),2),
+          m.title,'Cancelled · '||CASE b.side WHEN 'A' THEN m.team_a ELSE m.team_b END,?
+        FROM json_each(?) j JOIN bets b ON b.id=json_extract(j.value,'$.id')
+        JOIN users u ON u.id=b.user_id JOIN matches m ON m.id=b.match_id
+        WHERE u.id=? AND u.banned=0 AND b.status='pending' AND m.visible=1 AND m.result IS NULL
+          AND b.side=json_extract(j.value,'$.side') AND b.amount=json_extract(j.value,'$.amount')
+          AND m.end_time>(julianday('now')-2440587.5)*86400000
+        ORDER BY b.created_at,b.id RETURNING amount`).bind(prefix,stamp,JSON.stringify(items),me.id),
+      env.DB.prepare(`UPDATE bets SET status='cancelled',settled_at=? WHERE user_id=? AND status='pending'
+        AND EXISTS(SELECT 1 FROM transactions WHERE id=?||bets.id)`).bind(stamp,me.id,prefix),
+      env.DB.prepare(`UPDATE users SET balance=round(balance+(SELECT sum(amount) FROM transactions WHERE id GLOB ?),2)
+        WHERE id=? AND EXISTS(SELECT 1 FROM transactions WHERE id GLOB ?) RETURNING balance`).bind(pattern,me.id,pattern),
+      env.DB.prepare(`INSERT INTO audit_log(id,actor_id,action,target,details,created_at)
+        SELECT 'a_'||id,user_id,'bet.cancel',substr(id,?),note||' · '||amount,? FROM transactions WHERE id GLOB ?`)
+        .bind(prefix.length+1,stamp,pattern)
+    ]);
+    const count=ledger.results.length;
+    if (!count) return bad('No matching bets are still open. Review your bets.',null,request,env);
+    const refund=ledger.results.reduce((n,t)=>n+Math.round(t.amount*100),0)/100;
+    return ok({count,refund,skipped:items.length-count,balance:wallet.results[0].balance},request,env);
   }
 
   if (method==='POST' && seg.length===3 && seg[0]==='bets' && ['edit','cancel'].includes(seg[2])) {

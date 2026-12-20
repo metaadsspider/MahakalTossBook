@@ -14,6 +14,7 @@ export default function LoginPage() {
   const [password, setP] = useState('');
   const [busy, setBusy] = useState(false);
   const [forgot,setForgot] = useState(false);
+  const [useInvite,setUseInvite]=useState(false);
   const incoming = new URLSearchParams(window.location.search).get('ref');
   const ref = incoming && /^[A-Za-z0-9_-]{2,20}$/.test(incoming) ? incoming.toUpperCase() : localStorage.getItem(REF_KEY) || '';
 
@@ -24,7 +25,9 @@ export default function LoginPage() {
     if (!username.trim() || !password) return toast('Enter username and password', 'err');
     setBusy(true);
     try {
-      const res = await POST('/auth/login', { username: username.trim(), password });
+      const res = await POST('/auth/login', { username: username.trim(), password,
+        ...(ref && useInvite ? {referralCode:ref} : {}) });
+      localStorage.removeItem(REF_KEY);
       setUser(res.user);
       toast('Welcome back, ' + res.user.username + '!', 'ok');
       const u = res.user;
@@ -51,6 +54,10 @@ export default function LoginPage() {
             </button>
           </div>
         )}
+        {ref && <label className="verified">
+          <input type="checkbox" checked={useInvite} onChange={e=>setUseInvite(e.target.checked)}/>
+          <span>Use this code on my first login. The referrer can see their total referred players and combined deposits.</span>
+        </label>}
         <form onSubmit={go}>
           <div className="field">
             <label htmlFor="login-user">User ID</label>
