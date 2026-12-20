@@ -335,9 +335,12 @@ async function handle(request, env) {
   if (path === '/matches' && method === 'GET') {
     const s = await getSettings(env);
     const rows = await env.DB.prepare(`SELECT m.*,max(b.settled_at) settled_at,count(b.id) records,count(b.id) FILTER(WHERE b.status!='cancelled') c,
-          coalesce(sum(b.amount) FILTER(WHERE b.status!='cancelled'),0) v FROM matches m
-          LEFT JOIN bets b ON b.match_id=m.id WHERE m.visible=1 GROUP BY m.id ORDER BY m.end_time ASC`).all();
-    const out = rows.results.map(m=>matchView(m,m,s));
+          coalesce(sum(b.amount) FILTER(WHERE b.status!='cancelled'),0) v,
+          coalesce(round(sum(b.amount) FILTER(WHERE b.user_id=? AND b.side='A' AND b.status!='cancelled'),2),0) mine_a,
+          coalesce(round(sum(b.amount) FILTER(WHERE b.user_id=? AND b.side='B' AND b.status!='cancelled'),2),0) mine_b
+          FROM matches m
+          LEFT JOIN bets b ON b.match_id=m.id WHERE m.visible=1 GROUP BY m.id ORDER BY m.end_time ASC`).bind(me.id,me.id).all();
+    const out = rows.results.map(m=>({...matchView(m,m,s),myStake:{A:m.mine_a,B:m.mine_b}}));
     return ok(out, request, env);
   }
 

@@ -152,7 +152,14 @@ export async function mockApi(method, path, body, token) {
   if (m === 'me' && s1 === 'accept-tc' && method === 'POST') { me.tcAccepted = true; db.save(d); return ok({ accepted: true }); }
 
   if (m === 'matches' && method === 'GET') {
-    return ok(d.matches.filter((x) => x.visible).map((x) => matchView(d, x)).sort((a, b) => a.endTime - b.endTime));
+    const stakes=new Map();
+    for (const b of d.bets) {
+      if (b.userId!==me.id || b.status==='cancelled') continue;
+      const totals=stakes.get(b.matchId) || {A:0,B:0};
+      totals[b.side]=+(totals[b.side]+b.amount).toFixed(2);
+      stakes.set(b.matchId,totals);
+    }
+    return ok(d.matches.filter((x) => x.visible).map(x=>({...matchView(d,x),myStake:stakes.get(x.id)||{A:0,B:0}})).sort((a, b) => a.endTime - b.endTime));
   }
 
   if (m === 'bets') {

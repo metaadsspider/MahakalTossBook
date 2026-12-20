@@ -1,0 +1,14 @@
+.match-card .match-stake {
+  display:flex; align-items:center; flex-wrap:wrap; gap:5px 14px;
+  margin-top:12px; padding:8px 12px; border-radius:12px;
+  border:1px solid #e9b53652; background:linear-gradient(105deg,#e9b53617,#e9b53608);
+}
+.match-stake .stake-label {
+  color:var(--gold); font-size:11px; letter-spacing:.6px; font-weight:800; text-transform:uppercase;
+}
+.match-stake .stake-picks { flex:1 1 145px; min-width:0; display:grid; gap:4px; }
+.match-stake .stake-picks > div {
+  display:flex; align-items:center; justify-content:flex-end; gap:4px 10px;
+  flex-wrap:wrap; text-align:right; font-size:12px; font-weight:700; overflow-wrap:anywhere;
+}
+.match-stake strong { color:var(--gold); font-size:15px; font-variant-numeric:tabular-nums; }

@@ -18,7 +18,14 @@ export default function HomePage() {
     try { return JSON.parse(localStorage.getItem('tossking_bells')) || {}; } catch { return {}; }
   });
 
-  const load = () => GET('/matches').then((m) => setMatches(m.sort((a, b) => a.endTime - b.endTime))).catch((e) => toast(e.message, 'err'));
+  const latest=React.useRef(0);
+  const load=async()=>{
+    const id=++latest.current;
+    try {
+      const list=await GET('/matches');
+      if(id===latest.current) setMatches(list.sort((a,b)=>a.endTime-b.endTime));
+    } catch(e) { if(id===latest.current) toast(e.message,'err'); }
+  };
   useEffect(() => { load(); const iv = setInterval(()=>{ if (!document.hidden) { load(); refreshMe(); } }, 30000); return () => clearInterval(iv); }, []);
 
   useEffect(() => {

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icons, TeamLogo } from './ui';
-import { countdown } from '../lib/format';
+import './MatchStake.css';
+import { countdown, money } from '../lib/format';
 
 export function TabBar({ active, onTab }) {
   const tabs = [
@@ -25,6 +26,7 @@ export default function MatchCard({ now, match, onBet, bellOn, onBell }) {
   const t=countdown(match.endTime,now);
   const state = match.result ? 'settled' : t.done || match.state==='ended' ? 'ended' : 'open';
   const winnerName = match.result === 'A' ? match.teamA.name : match.result === 'B' ? match.teamB.name : null;
+  const picks=['A','B'].filter(side=>match.myStake?.[side]>0);
   const pad = (n) => String(n).padStart(2, '0');
 
   return (
@@ -66,6 +68,18 @@ export default function MatchCard({ now, match, onBet, bellOn, onBell }) {
           <div className="team-name">{match.teamB.name}</div>
         </div>
       </div>
+
+      {picks.length>0 && (
+        <div className="match-stake" role="status">
+          <span className="stake-label">Your bet{picks.length>1?'s':''}</span>
+          <div className="stake-picks">
+            {picks.map(side=><div key={side}>
+              <span>{match['team'+side].name}</span>
+              <strong>{money(match.myStake[side])}</strong>
+            </div>)}
+          </div>
+        </div>
+      )}
 
       <div className="mc-info">
         <div className="tile">
