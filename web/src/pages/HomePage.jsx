@@ -22,7 +22,7 @@ export default function HomePage() {
   const load=async()=>{
     const id=++latest.current;
     try {
-      const list=await GET('/matches');
+      const list=await GET('/matches?view=home');
       if(id===latest.current) setMatches(list.sort((a,b)=>a.endTime-b.endTime));
     } catch(e) { if(id===latest.current) toast(e.message,'err'); }
   };

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { AppShell, useAuth } from '../App';
-import { GET, POST } from '../lib/api';
+import { GET, POST, MODE } from '../lib/api';
 import { Icons, Spinner, Modal, toast } from '../components/ui';
 import {serverNow} from '../lib/clock';
 import {useServerTime} from '../lib/useServerTime';
@@ -24,15 +24,30 @@ export default function BetsPage() {
 
   const [error,setError]=useState('');
   const request=React.useRef(0);
-  function load() {
+  const latest=React.useRef(null);
+  async function load(poll=false) {
     const seq=++request.current;
-    GET('/bets').then(list=>{if(seq===request.current){setBets(list);setError('');}})
-      .catch(e=>{if(seq===request.current)setError(e.message);});
+    try {
+      const previous=latest.current;
+      let list;
+      if(poll===true && MODE==='live' && previous) {
+        const pending=await GET('/bets?view=pending');
+        if(seq!==request.current) return;
+        const ids=new Set(pending.map(b=>b.id));
+        // A bet left the open list. Fetch the authoritative settlement or cancellation.
+        if(pending.some(b=>b.status!=='pending')) list=pending; // Older Worker returned the full list.
+        else if(!previous.some(b=>b.status==='pending' && !ids.has(b.id))) {
+          list=pending.concat(previous.filter(b=>b.status!=='pending'));
+        }
+      }
+      if(!list) list=await GET('/bets');
+      if(seq===request.current){latest.current=list;setBets(list);setError('');}
+    } catch(e) {if(seq===request.current)setError(e.message);}
   }
   useEffect(()=>{
     load();
     GET('/settings').then(setLimits).catch(()=>{});
-    const timer=setInterval(()=>{if(!document.hidden)load();},15000);
+    const timer=setInterval(()=>{if(!document.hidden)load(true);},15000);
     window.addEventListener('focus',load);
     return ()=>{request.current++; clearInterval(timer);window.removeEventListener('focus',load);};
   },[]);
@@ -48,7 +63,7 @@ export default function BetsPage() {
       <div className="page">
         <div className="tabbar" style={{ gridTemplateColumns:'repeat(2,minmax(0,1fr))',position: 'static', padding: '14px 0 6px' }}>
           <button className={'tab' + (tab === 'open' ? ' active' : '')} onClick={() => setTab('open')}>Open ({open.length})</button>
-          <button className={'tab' + (tab === 'hist' ? ' active' : '')} onClick={() => setTab('hist')}>History ({hist.length})</button>
+          <button className={'tab' + (tab === 'hist' ? ' active' : '')} onClick={() => {setTab('hist');load();}}>History ({hist.length})</button>
         </div>
 
         {list.length === 0 && (

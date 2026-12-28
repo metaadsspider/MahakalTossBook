@@ -339,7 +339,39 @@ async function handle(request, env) {
   }
 
   if (path === '/matches' && method === 'GET') {
-    const s = await getSettings(env);
+    const s = await getSettings(env,['min_bet','max_bet']);
+    if (query.view==='home') {
+      // Match the two-hour window on Home, including delayed results and no-toss refunds.
+      // Materialize candidate IDs before looking up the current player's stakes.
+      // Group by +match_id so SQLite uses the settlement time range instead of
+      // scanning every historical bet in match_id order.
+      const cutoff=now()-7200000;
+      const rows=await env.DB.prepare(`WITH recent AS MATERIALIZED (
+          SELECT match_id id,max(settled_at) stamp FROM bets WHERE settled_at>? GROUP BY +match_id
+        ), abandoned AS MATERIALIZED (
+          SELECT target id,max(created_at) stamp FROM audit_log
+          WHERE action='match.abandon' AND created_at>? GROUP BY target
+        ), candidates AS (
+          SELECT id FROM matches WHERE visible=1 AND result IS NULL
+          UNION SELECT id FROM matches WHERE visible=1 AND end_time>?
+          UNION SELECT id FROM recent
+          UNION SELECT id FROM abandoned
+        )
+        SELECT m.*,CASE WHEN m.result='VOID' THEN coalesce(a.stamp,
+          (SELECT created_at FROM audit_log WHERE action='match.abandon' AND target=m.id LIMIT 1))
+          WHEN m.result IS NOT NULL THEN coalesce(r.stamp,
+          (SELECT max(settled_at) FROM bets WHERE match_id=m.id)) END settled_at,
+          coalesce(round(sum(b.amount) FILTER(WHERE b.side='A'),2),0) mine_a,
+          coalesce(round(sum(b.amount) FILTER(WHERE b.side='B'),2),0) mine_b
+        FROM candidates c CROSS JOIN matches m ON m.id=c.id
+        LEFT JOIN recent r ON r.id=m.id LEFT JOIN abandoned a ON a.id=m.id
+        LEFT JOIN bets b ON b.user_id=? AND b.match_id=m.id AND b.status!='cancelled'
+        WHERE m.visible=1 GROUP BY m.id ORDER BY m.end_time`).bind(cutoff,cutoff,cutoff,me.id).all();
+      return ok(rows.results.map(m=>{
+        const {pool,volume,hasBets,...card}=matchView(m,null,s);
+        return {...card,myStake:{A:m.mine_a,B:m.mine_b}};
+      }),request,env);
+    }
     const rows = await env.DB.prepare(`SELECT m.*,CASE WHEN m.result='VOID' THEN
           (SELECT created_at FROM audit_log WHERE action='match.abandon' AND target=m.id LIMIT 1)
           ELSE max(b.settled_at) END settled_at,count(b.id) records,count(b.id) FILTER(WHERE b.status!='cancelled') c,
@@ -354,7 +386,7 @@ async function handle(request, env) {
 
   if (path === '/bets' && method === 'GET') {
     const rows = await env.DB.prepare(
-      `SELECT b.*, m.title match_title, m.team_a, m.team_b, m.result, m.end_time, m.visible FROM bets b JOIN matches m ON m.id = b.match_id WHERE b.user_id = ? ORDER BY b.created_at DESC`
+      `SELECT b.*, m.title match_title, m.team_a, m.team_b, m.result, m.end_time, m.visible FROM bets b JOIN matches m ON m.id = b.match_id WHERE b.user_id = ? ${query.view==='pending' ? "AND b.status='pending'" : ''} ORDER BY b.created_at DESC`
     ).bind(me.id).all();
     return ok(rows.results.map((b) => ({
       id: b.id, matchId: b.match_id, side: b.side, amount: b.amount, rate: b.rate, status: b.status,
@@ -496,17 +528,18 @@ async function handle(request, env) {
     if (seg[1] === 'stats' && method === 'GET') {
       const dayAgo = now() - 86400000;
       const q = (sql, ...b) => b.length ? env.DB.prepare(sql).bind(...b).first() : env.DB.prepare(sql).first();
+      const totals=await q(`SELECT
+        count(*) FILTER(WHERE coalesce(archive_version,'') NOT LIKE 'removed:%') totalUsers,
+        count(*) FILTER(WHERE banned=1 AND coalesce(archive_version,'') NOT LIKE 'removed:%') bannedUsers,
+        coalesce(sum(balance),0) totalBalance,coalesce(sum(total_deposited),0) totalDeposited,
+        coalesce(sum(total_withdrawn),0) totalWithdrawn FROM users WHERE role='user'`);
+      const today=await q(`SELECT count(*) todayBets,coalesce(sum(amount),0) todayVolume
+        FROM bets WHERE status<>'cancelled' AND created_at>?`,dayAgo);
       return ok({
-        totalUsers: (await q("SELECT COUNT(*) c FROM users WHERE role = ? AND COALESCE(archive_version,'') NOT LIKE 'removed:%'", 'user' )).c,
-        totalBalance: (await q("SELECT COALESCE(SUM(balance),0) s FROM users WHERE role = 'user'")).s,
-        bannedUsers: (await q("SELECT COUNT(*) c FROM users WHERE banned = 1 AND role = 'user' AND COALESCE(archive_version,'') NOT LIKE 'removed:%'")).c,
+        ...totals,...today,
         pendingDeposits: (await q("SELECT COUNT(*) c FROM deposits WHERE status = 'pending'")).c,
         pendingWithdrawals: (await q("SELECT COUNT(*) c FROM withdrawals WHERE status = 'pending'")).c,
-        openBets: (await q("SELECT COUNT(*) c FROM bets WHERE status = 'pending'")).c,
-        todayBets: (await q("SELECT COUNT(*) c FROM bets WHERE status<>'cancelled' AND created_at > ?", dayAgo)).c,
-        todayVolume: (await q("SELECT COALESCE(SUM(amount),0) s FROM bets WHERE status<>'cancelled' AND created_at > ?", dayAgo)).s,
-        totalDeposited: (await q("SELECT COALESCE(SUM(total_deposited),0) s FROM users WHERE role='user'")).s,
-        totalWithdrawn: (await q("SELECT COALESCE(SUM(total_withdrawn),0) s FROM users WHERE role='user'")).s
+        openBets: (await q("SELECT COUNT(*) c FROM bets WHERE status = 'pending'")).c
       }, request, env);
     }
 
